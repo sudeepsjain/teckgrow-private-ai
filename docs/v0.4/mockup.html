@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TeckGrow Private AI v0.4: Agents redesign (mockup)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- A static mockup for agreeing the design. Made-up household data from the finance-india sample.
+     "Acme Research" is a placeholder vendor that shows how an independent package plugs in. -->
+<style>
+:root{--ink:#14202e;--muted:#5b6878;--faint:#8a96a3;--line:#e3e8ee;--bg:#f6f8fa;--card:#fff;--brand:#1f7a4d;--brand-lo:#e3f3ea;
+--blue:#2457c5;--blue-lo:#e8eefc;--warn:#a96500;--warn-lo:#fdf1dc;--bad:#b42318;--r:12px}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:#d9dee5}
+.frame{width:1440px;margin:0 auto 40px;background:var(--bg);border-radius:10px;overflow:hidden;position:relative;box-shadow:0 2px 12px #0002}
+.label{width:1440px;margin:28px auto 10px;font:600 13px system-ui;color:#4a5562;letter-spacing:.04em;text-transform:uppercase}
+.top{display:flex;justify-content:space-between;align-items:center;padding:12px 24px;background:var(--card);border-bottom:1px solid var(--line)}
+.brand{display:flex;gap:10px;align-items:center;font-weight:650}.mark{width:28px;height:28px;border-radius:8px;background:var(--brand);color:#fff;display:grid;place-items:center;font-weight:800}
+.status{display:flex;gap:16px;font-size:13px;color:var(--muted)}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--brand);margin-right:6px}
+.shell{display:grid;grid-template-columns:200px 1fr;min-height:860px}
+.side{padding:18px 12px;border-right:1px solid var(--line);background:var(--card)}
+.side a{display:flex;justify-content:space-between;padding:9px 12px;border-radius:8px;color:var(--ink);text-decoration:none;margin-bottom:2px}
+.side a.on{background:var(--brand-lo);font-weight:600}.side small{color:var(--muted)}
+main{padding:28px 36px}
+.hrow{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:22px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:17px;margin:0 0 12px}h3{font-size:15px;margin:0}
+.lead{color:var(--muted);margin:0;max-width:72ch}
+.btn{font:inherit;font-weight:600;padding:9px 16px;border-radius:9px;border:1px solid var(--brand);background:var(--brand);color:#fff;cursor:pointer;white-space:nowrap}
+.btn.ghost{background:#fff;color:var(--brand)}.btn.quiet{background:none;border-color:var(--line);color:var(--ink);font-weight:500}
+.btn.sm{padding:6px 12px;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px}
+.acard{display:flex;flex-direction:column;gap:12px;cursor:pointer}.acard:hover{border-color:#b9c4d0}
+.ahead{display:flex;gap:12px;align-items:flex-start}
+.icon{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;font-weight:800;color:#fff;flex:none}
+.by{font-size:13px;color:var(--muted)}.tick{color:var(--brand);font-weight:700}
+.pill{font-size:12px;font-weight:650;padding:3px 9px;border-radius:999px;white-space:nowrap}
+.pill.ok{background:var(--brand-lo);color:var(--brand)}.pill.warn{background:var(--warn-lo);color:var(--warn)}.pill.idle{background:#eef1f4;color:var(--muted)}
+.needs{display:flex;flex-wrap:wrap;gap:6px}
+.need{font-size:12.5px;padding:3px 9px;border-radius:7px;background:#f1f4f7;color:var(--ink)}
+.need.have::before{content:"● ";color:var(--brand)}.need.miss::before{content:"○ ";color:var(--warn)}.need.optional{color:var(--muted)}.need.optional::before{content:"○ ";color:var(--faint)}
+.afoot{display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:10px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.sect{margin-top:30px}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);text-align:left;font-weight:600;padding:10px 16px;background:#fafbfc;border-bottom:1px solid var(--line)}
+td{padding:12px 16px;border-bottom:1px solid var(--line);vertical-align:middle}tr:last-child td{border-bottom:0}
+.via{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.via b{font-weight:600;color:var(--ink)}
+.feeds{display:flex;gap:4px;flex-wrap:wrap}.feeds span{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--blue-lo);color:var(--blue)}
+.muted{color:var(--muted)}.small{font-size:13px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:18px 0 22px}
+.tabs a{padding:10px 14px;color:var(--muted);text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs a.on{color:var(--ink);font-weight:600;border-color:var(--brand)}
+.two{display:grid;grid-template-columns:1fr 340px;gap:20px;align-items:start}
+.slot{display:grid;grid-template-columns:220px 1fr auto;gap:18px;align-items:center;padding:16px 18px;border-bottom:1px solid var(--line)}
+.slot:last-child{border-bottom:0}
+.slot .what h3{display:flex;gap:8px;align-items:center}.slot .what p{margin:2px 0 0;font-size:13px;color:var(--muted)}
+.srcs{display:flex;flex-direction:column;gap:6px}
+.src{display:flex;align-items:center;gap:10px;font-size:14px}
+.src .kind{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:5px;background:#eef1f4;color:var(--muted)}
+.fresh{font-size:12.5px;color:var(--muted)}
+.perm{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}.perm:last-child{border-bottom:0}
+.perm i{font-style:normal;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;flex:none}
+.facts{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
+.fact{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px}.fact small{display:block;color:var(--muted);font-size:12.5px}.fact b{font-size:20px}
+.ask{display:flex;flex-direction:column;gap:8px}.ask a{padding:10px 14px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--ink);text-decoration:none}
+.ask a:hover{border-color:var(--brand)}
+.dim{position:absolute;inset:0;background:#14202e55}
+.drawer{position:absolute;top:0;right:0;bottom:0;width:560px;background:var(--card);box-shadow:-8px 0 30px #0003;padding:26px 28px;display:flex;flex-direction:column;gap:18px}
+.stepper{display:flex;gap:8px;font-size:13px;color:var(--muted)}.stepper b{color:var(--ink)}
+.opts{display:grid;gap:10px}
+.opt{display:grid;grid-template-columns:40px 1fr auto;gap:14px;align-items:center;border:1.5px solid var(--line);border-radius:11px;padding:14px}
+.opt.sel{border-color:var(--brand);background:#f6fbf8}.opt p{margin:2px 0 0;font-size:13px;color:var(--muted)}
+.net{font-size:12px;color:var(--muted);text-align:right}
+.consent{background:#fafbfc;border:1px solid var(--line);border-radius:11px;padding:14px 16px;font-size:14px}
+.consent div{display:flex;justify-content:space-between;padding:5px 0}.consent span{color:var(--muted)}
+.dev{font:13px/1.55 ui-monospace,Consolas,monospace;background:#0f1a26;color:#d6e2ee;border-radius:var(--r);padding:16px 18px;white-space:pre;overflow:hidden}
+.dev .k{color:#8fc7ff}.dev .s{color:#a5e3b5}.dev .c{color:#7d8b99}
+</style>
+</head>
+<body>
+
+<div class="label">1 · Agents: what you have, and whether each one is ready</div>
+<div class="frame">
+  <div class="top"><div class="brand"><span class="mark">T</span>TeckGrow Private AI <span class="muted small">v0.4</span></div>
+    <div class="status"><span><span class="dot"></span>GPU · Qwen3-4B</span><span><span class="dot"></span>Model running</span><span><span class="dot"></span>Large model: ask each time</span></div></div>
+  <div class="shell">
+    <nav class="side"><a href="#">Chat</a><a class="on" href="#">Agents <small>6</small></a><a href="#">Sources <small>6</small></a><a href="#">Routines <small>1</small></a><a href="#">Activity</a><a href="#">Setup</a></nav>
+    <main>
+      <div class="hrow"><div><h1>Agents</h1><p class="lead">Each agent answers from the data you connect. Open one to choose where its data comes from.</p></div>
+        <button class="btn">+ Add an agent</button></div>
+      <div class="grid">
+        <div class="card acard"><div class="ahead"><div class="icon" style="background:#2457c5">P</div><div style="flex:1"><h3>Portfolio</h3><div class="by">TeckGrow <span class="tick">✓</span> · finance-india 0.4</div></div><span class="pill ok">Ready</span></div>
+          <div class="small muted">Net worth, allocation, holdings and concentration.</div>
+          <div class="needs"><span class="need have">Holdings</span><span class="need have">Bank balances</span><span class="need have">Assets and loans</span><span class="need optional">Research (optional)</span></div>
+          <div class="afoot"><span>Fresh · 2 days ago</span><button class="btn ghost sm">Ask</button></div></div>
+        <div class="card acard"><div class="ahead"><div class="icon" style="background:#1f7a4d">C</div><div style="flex:1"><h3>Cash flow and goals</h3><div class="by">TeckGrow <span class="tick">✓</span> · finance-india 0.4</div></div><span class="pill warn">Check data</span></div>
+          <div class="small muted">Income, spending, SIP checks and goals.</div>
+          <div class="needs"><span class="need have">Transactions</span><span class="need have">Holdings</span><span class="need have">SIP purchases</span><span class="need have">Profile</span></div>
+          <div class="afoot"><span>6 transactions to confirm</span><button class="btn ghost sm">Review</button></div></div>
+        <div class="card acard"><div class="ahead"><div class="icon" style="background:#7a4fc2">B</div><div style="flex:1"><h3>Bills and subscriptions</h3><div class="by">TeckGrow <span class="tick">✓</span> · finance-india 0.4</div></div><span class="pill ok">Ready</span></div>
+          <div class="small muted">What's due, what went up, what was missed.</div>
+          <div class="needs"><span class="need have">Transactions</span><span class="need have">Profile</span></div>
+          <div class="afoot"><span>Fresh · 2 days ago</span><button class="btn ghost sm">Ask</button></div></div>
+        <div class="card acard"><div class="ahead"><div class="icon" style="background:#b4532a">I</div><div style="flex:1"><h3>Insurance</h3><div class="by">TeckGrow <span class="tick">✓</span> · finance-india 0.4</div></div><span class="pill ok">Ready</span></div>
+          <div class="small muted">Renewals, premiums paid, cover against rules of thumb.</div>
+          <div class="needs"><span class="need have">Policies</span><span class="need have">Transactions</span><span class="need have">Loans</span></div>
+          <div class="afoot"><span>2 renewals within 30 days</span><button class="btn ghost sm">Ask</button></div></div>
+        <div class="card acard"><div class="ahead"><div class="icon" style="background:#0f6f86">T</div><div style="flex:1"><h3>Tax (India)</h3><div class="by">TeckGrow <span class="tick">✓</span> · finance-india 0.4</div></div><span class="pill ok">Ready</span></div>
+          <div class="small muted">80C and 80D so far, and capital gains with the rules.</div>
+          <div class="needs"><span class="need have">Transactions</span><span class="need have">Holdings</span><span class="need have">Policies</span></div>
+          <div class="afoot"><span>Fresh · 2 days ago</span><button class="btn ghost sm">Ask</button></div></div>
+        <div class="card acard"><div class="ahead"><div class="icon" style="background:#5b6878">R</div><div style="flex:1"><h3>Research digest</h3><div class="by">Acme Research (example) · not verified</div></div><span class="pill idle">Needs data</span></div>
+          <div class="small muted">Summarises vendor notes on the stocks you hold.</div>
+          <div class="needs"><span class="need miss">Research notes</span><span class="need have">Holdings</span></div>
+          <div class="afoot"><span>Connect a research source</span><button class="btn sm">Set up</button></div></div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="label">2 · An agent's Data tab: each kind of data it needs, and where it comes from</div>
+<div class="frame">
+  <div class="top"><div class="brand"><span class="mark">T</span>TeckGrow Private AI <span class="muted small">v0.4</span></div>
+    <div class="status"><span><span class="dot"></span>GPU · Qwen3-4B</span><span><span class="dot"></span>Model running</span></div></div>
+  <div class="shell">
+    <nav class="side"><a href="#">Chat</a><a class="on" href="#">Agents <small>6</small></a><a href="#">Sources <small>6</small></a><a href="#">Routines <small>1</small></a><a href="#">Activity</a><a href="#">Setup</a></nav>
+    <main>
+      <div class="small"><a href="#" style="color:var(--blue);text-decoration:none">← Agents</a></div>
+      <div class="hrow" style="margin:10px 0 0"><div style="display:flex;gap:14px;align-items:center"><div class="icon" style="background:#2457c5;width:48px;height:48px">P</div>
+        <div><h1 style="margin:0">Portfolio <span class="pill ok" style="vertical-align:middle">Ready</span></h1><div class="by">TeckGrow <span class="tick">✓ signed</span> · finance-india 0.4.0 · no internet · never acts</div></div></div>
+        <button class="btn">Ask Portfolio</button></div>
+      <div class="tabs"><a href="#">Overview</a><a class="on" href="#">Data</a><a href="#">Settings</a><a href="#">Activity</a></div>
+      <div class="two">
+        <div class="card" style="padding:0">
+          <div class="slot"><div class="what"><h3>Holdings <span class="pill idle">required</span></h3><p>To value your investments</p></div>
+            <div class="srcs"><div class="src"><span class="kind">MCP</span>Zerodha Kite <span class="fresh">· live, read-only</span></div><div class="src"><span class="kind">Folder</span>Mutual fund statement (CAS) <span class="fresh">· Nov 2026</span></div></div>
+            <button class="btn quiet sm">+ Add source</button></div>
+          <div class="slot"><div class="what"><h3>Bank balances <span class="pill idle">required</span></h3><p>For net worth</p></div>
+            <div class="srcs"><div class="src"><span class="kind">Folder</span>Bank statements <span class="fresh">· 2 days ago · also used by 3 agents</span></div></div>
+            <button class="btn quiet sm">+ Add source</button></div>
+          <div class="slot"><div class="what"><h3>Assets and loans <span class="pill idle">required</span></h3><p>EPF, NPS, property, loans</p></div>
+            <div class="srcs"><div class="src"><span class="kind">Typed</span>Assets, loans and goals <span class="fresh">· edited 30 Nov</span></div></div>
+            <button class="btn quiet sm">+ Add source</button></div>
+          <div class="slot"><div class="what"><h3>Research notes <span class="pill idle">optional</span></h3><p>To flag research on stocks you hold</p></div>
+            <div class="srcs"><div class="muted small">Not connected. Answers work without it.</div></div>
+            <button class="btn quiet sm">+ Add source</button></div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div class="card"><h2>Before you rely on it</h2><p class="small muted" style="margin:0 0 12px">You confirmed this data on 25 Dec. Nothing has changed since.</p><button class="btn ghost sm">Check the data</button></div>
+          <div class="card"><h2>What it may do</h2>
+            <div class="perm"><i style="background:var(--brand-lo);color:var(--brand)">✓</i><span>Reads only the four kinds of data on the left</span></div>
+            <div class="perm"><i style="background:var(--brand-lo);color:var(--brand)">✓</i><span>No internet of its own</span></div>
+            <div class="perm"><i style="background:var(--blue-lo);color:var(--blue)">?</i><span>Masked summaries to the large model, only when you approve</span></div>
+            <div class="perm"><i style="background:#fde3e1;color:var(--bad)">✕</i><span>Never buys, sells or moves money</span></div></div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="label">3 · Add a source: only the ways that can bring in this kind of data, then one plain consent</div>
+<div class="frame" style="min-height:900px">
+  <div class="top"><div class="brand"><span class="mark">T</span>TeckGrow Private AI <span class="muted small">v0.4</span></div><div class="status"></div></div>
+  <div class="shell" style="opacity:.55"><nav class="side"><a href="#">Chat</a><a class="on" href="#">Agents</a></nav><main><h1>Portfolio</h1></main></div>
+  <div class="dim"></div>
+  <div class="drawer">
+    <div style="display:flex;justify-content:space-between;align-items:center"><h1 style="font-size:22px;margin:0">Add a source of holdings</h1><span class="muted">✕</span></div>
+    <div class="stepper"><b>1 · How it arrives</b><span>›</span><span>2 · Where</span><span>›</span><span>3 · Your consent</span></div>
+    <div class="opts">
+      <div class="opt sel"><div class="icon" style="background:#2457c5">K</div><div><h3>Zerodha Kite (official MCP)</h3><p>Live holdings and balance. You log in on Kite's page; orders are blocked.</p></div><div class="net">internet:<br>mcp.kite.trade</div></div>
+      <div class="opt"><div class="icon" style="background:#5b6878">F</div><div><h3>A folder of downloads</h3><p>Broker holdings CSV or your mutual fund statement (CAS PDF).</p></div><div class="net">internet:<br>none</div></div>
+      <div class="opt"><div class="icon" style="background:#b4532a">@</div><div><h3>Email attachments</h3><p>Statements your broker emails you, found by a search you approve.</p></div><div class="net">internet:<br>Gmail, read-only</div></div>
+      <div class="opt"><div class="icon" style="background:#0f6f86">A</div><div><h3>Kite Connect API</h3><p>Your own API key, kept in Windows Credential Manager.</p></div><div class="net">internet:<br>api.kite.trade</div></div>
+    </div>
+    <div class="consent"><div><span>It sees</span><b>Holdings, balance</b></div><div><span>It can</span><b>Read only</b></div><div><span>For</span><b>Portfolio, Cash flow, Tax</b></div><div><span>Until</span><b>28 Mar 2027 (90 days)</b></div><div><span>Revoke</span><b>Any time; its records are deleted</b></div></div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:auto"><button class="btn quiet">Cancel</button><button class="btn">Next: sign in on Kite</button></div>
+  </div>
+</div>
+
+<div class="label">4 · Sources: everything connected, in one place, with what each feeds</div>
+<div class="frame">
+  <div class="top"><div class="brand"><span class="mark">T</span>TeckGrow Private AI <span class="muted small">v0.4</span></div><div class="status"></div></div>
+  <div class="shell" style="min-height:560px">
+    <nav class="side"><a href="#">Chat</a><a href="#">Agents <small>6</small></a><a class="on" href="#">Sources <small>6</small></a><a href="#">Routines</a><a href="#">Activity</a><a href="#">Setup</a></nav>
+    <main>
+      <div class="hrow"><div><h1>Sources</h1><p class="lead">Each source is connected once and can feed several agents. Every one is read-only and expires.</p></div><button class="btn ghost">+ Add a source</button></div>
+      <table><thead><tr><th>Source</th><th>How</th><th>Brings in</th><th>Feeds</th><th>Last read</th><th>Consent until</th><th></th></tr></thead><tbody>
+        <tr><td><b>Bank statements</b></td><td><span class="via"><b>Folder</b></span></td><td class="small">Transactions, balances</td><td><div class="feeds"><span>Cash flow</span><span>Bills</span><span>Tax</span><span>Portfolio</span></div></td><td class="small">2 days ago</td><td class="small">24 Jan 2027</td><td><button class="btn quiet sm">Manage</button></td></tr>
+        <tr><td><b>Zerodha Kite</b></td><td><span class="via"><b>MCP</b> · read-only</span></td><td class="small">Holdings, balance</td><td><div class="feeds"><span>Portfolio</span><span>Cash flow</span><span>Tax</span></div></td><td class="small">live</td><td class="small">28 Mar 2027</td><td><button class="btn quiet sm">Manage</button></td></tr>
+        <tr><td><b>Mutual fund statement</b></td><td><span class="via"><b>Folder</b></span></td><td class="small">Holdings, SIP purchases</td><td><div class="feeds"><span>Portfolio</span><span>Cash flow</span><span>Tax</span></div></td><td class="small">Nov 2026</td><td class="small">24 Jan 2027</td><td><button class="btn quiet sm">Manage</button></td></tr>
+        <tr><td><b>Insurance policies</b></td><td><span class="via"><b>Folder</b></span></td><td class="small">Policies</td><td><div class="feeds"><span>Insurance</span><span>Tax</span></div></td><td class="small">2 days ago</td><td class="small">24 Jan 2027</td><td><button class="btn quiet sm">Manage</button></td></tr>
+        <tr><td><b>Assets, loans and goals</b></td><td><span class="via"><b>Typed in</b></span></td><td class="small">Assets, loans, profile</td><td><div class="feeds"><span>Portfolio</span><span>Cash flow</span><span>Insurance</span></div></td><td class="small">30 Nov</td><td class="small">no expiry</td><td><button class="btn quiet sm">Edit</button></td></tr>
+      </tbody></table>
+    </main>
+  </div>
+</div>
+
+<div class="label">5 · The agent signature other developers write (what the screens above are drawn from)</div>
+<div class="frame" style="padding:24px;background:#fff">
+<div class="dev"><span class="c">// agents/research_digest/agent.json: one file declares everything the app shows and enforces</span>
+{
+  <span class="k">"id"</span>: <span class="s">"research-digest"</span>, <span class="k">"version"</span>: <span class="s">"1.0.0"</span>, <span class="k">"author"</span>: <span class="s">"Acme Research"</span>,
+  <span class="k">"needs"</span>: [
+    { <span class="k">"type"</span>: <span class="s">"research.note/1"</span>,   <span class="k">"required"</span>: true,  <span class="k">"purpose"</span>: <span class="s">"Notes to summarise"</span> },
+    { <span class="k">"type"</span>: <span class="s">"finance.holding/1"</span>, <span class="k">"required"</span>: true,  <span class="k">"purpose"</span>: <span class="s">"Only notes on stocks you hold"</span> }
+  ],
+  <span class="k">"settings"</span>:    { <span class="k">"digest_length"</span>: { <span class="k">"type"</span>: <span class="s">"choice"</span>, <span class="k">"options"</span>: [<span class="s">"short"</span>, <span class="s">"detailed"</span>], <span class="k">"default"</span>: <span class="s">"short"</span> } },
+  <span class="k">"answers"</span>:     { <span class="k">"digest"</span>: <span class="s">"what the research says about my holdings"</span> },
+  <span class="k">"permissions"</span>: { <span class="k">"network"</span>: <span class="s">"none"</span>, <span class="k">"large_model"</span>: <span class="s">"masked, with approval"</span>, <span class="k">"act"</span>: <span class="s">"never"</span> }
+}
+<span class="c">// The holdings come from whichever sources the person picked (Kite, CAS, a CSV): the agent never knows or cares.</span></div>
+</div>
+
+</body>
+</html>
