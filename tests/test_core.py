@@ -405,8 +405,7 @@ def test_requests_to_act_are_refused(home, monkeypatch):
     from tgagent import authority, pipeline, slm
     _install_all()
     _sample_sources("finance-india")
-    monkeypatch.setattr(slm, "json_call", lambda *a, **k: {"kind": "routine", "topic": "portfolio.holdings",
-                                                           "reason": "x"})
+    monkeypatch.setattr(slm, "json_call", lambda *a, **k: {"kind": "routine", "topic": "portfolio.holdings"})
     for q in ("Sell 100 Infosys shares", "Please place an order for 10 GOLDBEES", "Can you transfer ₹5,000 to Rohan?"):
         r = pipeline.answer(q)
         assert r["status"] == "refused" and r["answer"].startswith(authority.PHRASE), q

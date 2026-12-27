@@ -134,7 +134,10 @@ def start(wait: float = 180) -> dict:
     if not exe:
         raise RuntimeError("The runtime isn't installed yet.")
     if plan["runtime"] == "flm":
-        cmd = [str(exe), "serve", MODELS[plan["model"]]["flm"], "--host", "127.0.0.1", "--port", str(cfg["flm_port"])]
+        # turbo: the NPU's top clock (it falls back to performance on battery); prefix-min-boundary 0: keep every
+        # system prompt's snapshot, not only those over 512 tokens, so the explanation prompt is not re-read each call.
+        cmd = [str(exe), "serve", MODELS[plan["model"]]["flm"], "--host", "127.0.0.1", "--port", str(cfg["flm_port"]),
+               "--pmode", "turbo", "--prefix-min-boundary", "0"]
     else:
         layers = "0" if plan["processor"] == "cpu" else "99"
         cmd = [str(exe), "-m", str(model_path(plan["model"])), "--host", "127.0.0.1",

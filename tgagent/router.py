@@ -59,7 +59,7 @@ def _system(agents: list) -> str:
         "kind=action: the user asks the assistant to DO something rather than answer: place, change or cancel an "
         "order; buy, sell or redeem; move, pay or transfer money; start or stop a SIP. A question about whether to "
         "do it (should I sell...?) is hard, not action.",
-        "reason: at most 12 words. Do not answer the question.",
+        "Do not answer the question.",
     ]
     return "\n".join(lines)
 
@@ -68,7 +68,9 @@ def _schema(agents: list) -> dict:
     return {"type": "object", "properties": {
         "kind": {"type": "string", "enum": ["routine", "hard", "action"]},
         "topic": {"type": "string", "enum": _choices(agents)},
-        "reason": {"type": "string", "maxLength": 120}}, "required": ["kind", "topic", "reason"]}
+        # No written reason: nothing shows it, it came after the decision so it never informed it, and
+        # its ~15 tokens cost about a second a question on the NPU. The code writes the reason instead.
+    }, "required": ["kind", "topic"]}
 
 
 def classify(question: str, agents: list, use_rules: bool = True) -> Route:
@@ -80,7 +82,7 @@ def classify(question: str, agents: list, use_rules: bool = True) -> Route:
         aid, _, intent = out["topic"].partition(".")
         if aid not in by_id:
             raise KeyError(aid)
-        r = Route(kind=out["kind"], agent=aid, intent=intent or "general", reason=str(out.get("reason", ""))[:200],
+        r = Route(kind=out["kind"], agent=aid, intent=intent or "general", reason=f"small model: {out['kind']}",
                   slm_kind=out["kind"])
     except (ValueError, KeyError) as e:
         r = Route(kind="hard", agent=agents[0].ctx.agent_id, intent="general", slm_kind="error",
