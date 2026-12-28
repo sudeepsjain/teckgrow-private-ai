@@ -48,15 +48,19 @@ the rename) and the Start-menu entry.
   repository, [teckgrow-agents](https://github.com/sudeepsjain/teckgrow-agents). You download one
   and add it: the tool shows what it reads and may reach before anything is installed.
 - A **connector** reads one kind of source and turns it into typed records, such as
-  `transactions` or `holdings`. It's either a folder connector (files you download) or an MCP
-  connector (a service's official MCP server).
+  transactions or holdings. It's either a folder connector (files you download) or an MCP
+  connector (a service's official MCP server). Each kind of record has a versioned **data type**
+  (`finance.holding/1`); records that don't fit their type are kept out and you're told why.
 - A **source** is one connector pointed at one place: this folder, or that MCP server. Each source
   has a **consent**, modelled on India's Account Aggregator: what it can see, what it can do (read
   only), its purpose, an expiry (30, 90 or 365 days), and **revoke**. Revoking deletes the source's
   records and any stored sign-in. Your own files are never touched.
-- An **agent** declares the record types it `needs` and never reads a source itself. It gets only
-  those types, and only from sources whose consent is live. So a new connector feeds the agents you
+- An **agent** declares the kinds of data it needs (which are required, and why), its settings and
+  what it may do, in its package's manifest: its signature. It never reads a source itself. It gets
+  only those kinds of data, only from sources whose consent is live, and by default from every such
+  source; on its Data tab you can pick which ones instead. So a new connector feeds the agents you
   already have: add Zerodha's MCP server, and the Portfolio agent sees those holdings with no change.
+  How to write one: [AUTHORING.md](https://github.com/sudeepsjain/teckgrow-agents/blob/main/AUTHORING.md).
 - The **orchestrator** is the small model on your PC. It routes each question to the right agent
   and topic, and decides whether the question is routine (answered locally), hard (masked and
   leak-checked, then sent to the large model you chose, if sending is on), or a request to act. Requests to act ("Sell 100
@@ -95,7 +99,8 @@ models only see records that were already fetched.
 | Page | What you do there | Command |
 |---|---|---|
 | Chat | Ask anything. The orchestrator sends it to the right agent, or choose one (or start with `@bills`). Routine questions are answered on the machine; hard ones go, masked, to the large model you chose in Setup, if sending is on; requests to act are refused. Routine results appear here too. The chat is kept encrypted, and you can clear it. | `tgagent ask "What is my net worth?"` |
-| Agents | **Add an agent** from a downloaded zip: review, then install. Open an agent to try its sample data, add sources (each with its consent), and check and confirm its data. Remove a package. | `tgagent add finance-india-0.3.0.zip`, `tgagent packages sample finance-india`, `tgagent sources add bank-statements --path D:\Statements`, `tgagent data cashflow`, `tgagent correct cashflow 4701e17d --set category=dining` |
+| Agents | Each agent as a card: Ready, Check data or Needs data, and the kinds of data it has. Open one for its tabs: **Overview** (questions to try), **Data** (each kind of data it needs, its sources, **+ Add source**, **Choose** which sources feed it, and **Check the data** to correct and confirm what it sees), **Settings** and **Activity**. **Add an agent** from a downloaded zip: review, then install. Remove a package. | `tgagent add finance-india-0.4.0.zip`, `tgagent packages sample finance-india`, `tgagent sources add bank-statements --path D:\Statements`, `tgagent data cashflow`, `tgagent correct cashflow 4701e17d --set category=dining` |
+| Sources | Every source once, with what it brings in, which agents it feeds, when it was last read and until when you consented. **Manage** a source to read it now, extend or revoke its consent. | `tgagent sources list`, `tgagent sources revoke c-1a2b3c4d` |
 | Routines | A question on a schedule: every day, week or month at a time you choose, asking one agent or any. Run now, pause, delete. | `tgagent routines add --question "What did I spend this month?" --every month --day 31 --at 20:00` |
 | Activity | Every consent, read, routing decision, routine, package added or removed, and sent request. Counts only, never the data. | `tgagent audit` |
 | Setup | The three setup steps again, whether masked questions may be sent to a large model, and which one: Claude API, Claude Code or Codex. | |

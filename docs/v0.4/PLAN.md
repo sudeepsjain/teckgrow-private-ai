@@ -1,6 +1,7 @@
 # TeckGrow Private AI v0.4: agents you can configure, and an agent signature others can build to
 
-Status: proposed, 28 Dec 2026. Mockup: [mockup.html](mockup.html) (open it in a browser).
+Status: Phase 1 built on 28 Dec 2026 as tool v0.4.0 with finance-india 0.4.0 (see "Phase 1: what was
+built" below). Phases 2–4 not started. Mockup: [mockup.html](mockup.html) (open it in a browser).
 
 ## Goal
 
@@ -65,8 +66,8 @@ skipped and reported, not passed to agents; `pytest` covers the old-id mapping.
 - `AUTHORING.md` in the agents repo is rewritten around the v2 signature, with the mockup's
   example.
 
-**Done when:** finance-india 0.4.0 ships in v2 with purposes, an optional `research.note/1` slot
-on Portfolio, and a `risk_profile` setting; a v1 package (0.3.0) still installs and answers.
+**Done when:** finance-india 0.4.0 ships in v2 with purposes and settings; a v1 package (0.3.0) still
+installs and answers. (As built: settings on Insurance, no research slot; see below.)
 
 ### 1.3 Bindings: which sources feed which agent
 
@@ -141,6 +142,38 @@ screens; the Playwright smoke test below passes.
 - An update path for existing installs: re-run `install.ps1`; bindings start as "all".
 
 ---
+
+### Phase 1: what was built, and where it differs from the plan above
+
+Built as planned: the type catalogue (`tgagent/datatypes/`, ten types including `research.note/1`)
+with the check on every read; manifest v2 in `packages.validate()` with 0.3 manifests still working;
+bindings and settings (`tgagent/agent_config.py`, `bindings.json`, `agent-settings.json`); the state
+fields and the `/api/bindings` and `/api/agents/settings` endpoints; the five screens; the tests.
+
+Different from the plan:
+- **No research slot on Portfolio.** No installed connector brings in research notes yet, so the slot
+  could never be filled and "+ Add source" would lead nowhere. The type exists; the worked example in
+  Phase 3 (3.6) is where it gets a connector and an agent.
+- **Insurance has the settings, not Portfolio.** Its two rules of thumb (years of take-home pay for
+  life cover, and the health cover floor) were already constants in its code; they are now settings.
+  A `risk_profile` setting on Portfolio would have changed nothing, since no calculation uses one.
+- **Which connectors can bring in a kind of data** is worked out in the browser from the state it
+  already has, so there's no `/api/sources/options` endpoint.
+- **No "signed" tick.** Packages aren't signed until Phase 3 (3.4), so the screens show the author and
+  version only; the package's SHA-256 is under "What it may do".
+- **"No internet of its own"** is shown as the agent's declaration. It isn't enforced until each agent
+  runs in its own process (Phase 4).
+- **Required data:** an agent is ready when every required kind of data has a source. Where a manifest
+  marks none as required (Tax, and every 0.3 manifest), any one kind with records is enough, as before.
+- **Adding a folder source reads it straight away**, unless the connector needs something typed in
+  first (the CAS password); then its Manage panel opens.
+
+Checks run: 55 tool tests (11 new for v0.4, plus a Playwright click-through of Agents → Data → Choose
+→ Settings → Sources) and 38 agents-repo tests pass; the full self-test passed 24 of 24 with the real
+small model on the GPU. Routing code didn't change, so the NPU routing check wasn't repeated.
+
+Not done yet from 1.7: the try-it article's screen tour on teckgrow.com, and publishing (pushing the
+tool, a finance-india 0.4.0 release on GitHub, updating the installed copy). Each waits for a yes.
 
 ## Phase 2: more ways for data to arrive (v0.5, ~2–3 weeks)
 
