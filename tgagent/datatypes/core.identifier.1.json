@@ -1,0 +1,11 @@
+{
+  "id": "core.identifier/1",
+  "key": "identifiers",
+  "label": "Identifiers",
+  "description": "Account numbers, PAN and names a source found, used only to mask them.",
+  "schema": {
+    "type": "string",
+    "maxLength": 300
+  },
+  "hidden": true
+}

@@ -23,6 +23,8 @@ source, so a new connector feeds it with no change. A subclass of BaseAgent supp
     facts()            compute the facts for a routine question, in plain code
     build_vault()      the identifiers it knows about, for masking
     masked_context()   the minimum, masked summary a large model needs for a hard question
+
+    self.settings      the values chosen on the agent's Settings tab (declared in the manifest)
 """
 from __future__ import annotations
 
@@ -60,6 +62,12 @@ class BaseAgent:
         self.ctx = ctx
         self.manifest: dict = {}
         self.needs: list[str] = []
+
+    @property
+    def settings(self) -> dict:
+        """The values you chose on the agent's Settings tab, with the manifest's defaults for the rest."""
+        from . import agent_config
+        return agent_config.settings(self.ctx.agent_id, self.manifest.get("settings") or {})
 
     # ---- required ---------------------------------------------------------------------
     def facts(self, intent: str, question: str, data: dict) -> dict:

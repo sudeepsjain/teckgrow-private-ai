@@ -179,7 +179,7 @@ def _main(argv=None) -> int:
                 for c in m.get("connectors", []):
                     print(f"      connector {c['id']:<22} {c['kind']:<7} provides {', '.join(c['provides'])}")
                 for a in m.get("agents", []):
-                    print(f"      agent     {a['id']:<22} needs {', '.join(a['needs'])}")
+                    print(f"      agent     {a['id']:<22} needs {', '.join(sl['type'] for sl in packages.slots(a))}")
             if not packages.installed():
                 print("No packages yet. Download one from the TeckGrow agents page, then `tgagent add <file.zip>`.")
         elif not args.id:

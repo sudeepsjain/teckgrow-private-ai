@@ -20,7 +20,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import audit, mcp_link, packages, paths, records
+from . import agent_config, audit, datatypes, mcp_link, packages, paths, records
 
 EXPIRY_DAYS = (30, 90, 365)
 MAX_FILES = 500
@@ -90,7 +90,9 @@ def consent_text(meta: dict, config: dict) -> dict:
     return out
 
 
-def add(connector_id: str, config: dict, label: str = "", expires_days: int = 90, purpose: str = "") -> dict:
+def add(connector_id: str, config: dict, label: str = "", expires_days: int = 90, purpose: str = "",
+        agents: list[str] | None = None) -> dict:
+    """Add a source. `agents`: which agents it feeds (None: every agent that needs its data)."""
     meta = packages.connectors().get(connector_id)
     if not meta:
         raise ConnectionError_(f"connector {connector_id} isn't installed")
@@ -116,9 +118,14 @@ def add(connector_id: str, config: dict, label: str = "", expires_days: int = 90
                     "expires": (today + timedelta(days=expires_days)).isoformat()},
         "status": {"result": "never", "message": "Not read yet."},
     }
-    _save_all(all_connections() + [conn])
+    others = all_connections()
+    existing = {t: [x["id"] for x in others if t in (packages.connectors().get(x["connector"]) or {}).get("provides", [])]
+                for t in meta["provides"]}
+    _save_all(others + [conn])
     audit.log("consent_granted", connection=conn["id"], label=conn["label"], connector=connector_id,
               sees=meta["provides"], where=text["where"], expires=conn["consent"]["expires"])
+    agent_config.on_new_source(conn["id"], meta["provides"],
+                               {aid: m["needs"] for aid, m in packages.agents_meta().items()}, agents, existing)
     return conn
 
 
@@ -140,6 +147,7 @@ def revoke(conn_id: str, reason: str = "you revoked it") -> None:
                                                if x["id"] != conn_id):
         mcp_link.forget_login(meta)
     _save_all([x for x in all_connections() if x["id"] != conn_id])
+    agent_config.on_revoke(conn_id)
     audit.log("consent_revoked", connection=conn_id, label=c["label"], records_deleted=had, reason=reason)
 
 
@@ -212,14 +220,21 @@ def refresh(conn_id: str, options: dict | None = None, report=lambda m, f=None: 
     except Exception as e:                      # keep the old records; say what went wrong
         result, message, recs = "broken", f"{type(e).__name__}: {e}"[:300], None
     keep = [t for t in meta["provides"]]
+    skipped = {}
     if recs is not None:
         undeclared = sorted(set(recs) - set(keep))
         recs = {k: v for k, v in recs.items() if k in keep}     # a connector can't add types it didn't declare
+        recs, skipped = datatypes.check(recs)                   # nor records that don't fit their type
         records.save(c, recs)
         if undeclared:
             message += f" Ignored undeclared record types: {', '.join(undeclared)}."
+        if skipped:
+            message += " " + datatypes.describe_skipped(skipped)
+            if result == "ok":
+                result = "warning"
     status = {"result": result, "message": message, "at": datetime.now().isoformat(timespec="seconds"),
-              "counts": records.counts(conn_id), "files": files, "calls": calls}
+              "counts": records.counts(conn_id), "files": files, "calls": calls,
+              "skipped": {t: s["count"] for t, s in skipped.items()}}
     _update(conn_id, status=status)
     audit.log("refresh", connection=conn_id, label=c["label"], result=result, counts=status["counts"],
               seconds=round(time.perf_counter() - t0, 1))
@@ -237,7 +252,7 @@ def prepare_agents(types: set[str], report=lambda m, f=None: None) -> dict:
             continue
         try:
             agent = packages.load_agent(aid)
-            data = records.load(agent.needs, conns)
+            data = records.for_agent(agent, conns)
             report(f"{agent.name} is preparing…", None)
             out[aid] = agent.prepare(data, report) or {}
         except Exception as e:
@@ -272,6 +287,7 @@ def sample_records(package_id: str, options: dict | None = None) -> dict:
         meta, module = packages.connector_module(cid)
         opts = (options or packages.sample_options(package_id)).get(cid, {})
         recs, _ = read_folder(module, folder, meta.get("folder", {}).get("pattern", "*"), opts)
+        recs, _ = datatypes.check({k: v for k, v in recs.items() if k in meta["provides"]})
         for k, v in records.stamp(fake, recs).items():
             data.setdefault(k, []).extend(v)
     return data

@@ -1,0 +1,26 @@
+{
+  "id": "person.profile/1",
+  "key": "profile",
+  "label": "Your profile and goals",
+  "description": "Name, family, income details and goals you type in.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "dependants": {
+        "type": "number"
+      },
+      "goals": {
+        "type": "array"
+      },
+      "emergency_months_target": {
+        "type": "number"
+      },
+      "risk": {
+        "type": "string"
+      }
+    }
+  }
+}

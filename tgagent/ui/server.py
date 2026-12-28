@@ -23,8 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .. import (__version__, audit, chat, connections, corrections, hardware, llm, mcp_link, packages, paths,
-               pipeline, plan, providers, routines, runtime, selftest, slm, snapshot)
+from .. import (__version__, agent_config, audit, chat, connections, corrections, datatypes, hardware, llm, mcp_link,
+               packages, paths, pipeline, plan, providers, routines, runtime, selftest, slm, snapshot)
 from ..artifacts import MODELS, RUNTIMES
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -175,27 +175,49 @@ def pick_folder() -> str:
     return r.stdout.strip()
 
 
+def _agent_state(aid: str, m: dict, conns: list[dict], live: list[dict], conn_meta: dict, st: dict) -> dict:
+    """One agent as the screens show it: status, each kind of data it needs and where that comes from."""
+    a = packages.load_agent(aid)
+    have = pipeline.slot_sources(aid, m, live)
+    ready = pipeline.is_ready(m, have)
+    snap = snapshot.status(aid, pipeline.raw_records(a)) if ready else None
+    status = "needs" if not ready else "ready" if snap and snap["state"] == "confirmed" else "check"
+    slots = []
+    for s in m["slots"]:
+        t = s["type"]
+        if t == "identifiers":
+            continue
+        pick = agent_config.binding(aid, t)
+        providers = [cid for cid, cm in conn_meta.items() if t in cm["provides"]]
+        offered = [c["id"] for c in conns if c["connector"] in providers]
+        counts = {x["id"]: x["count"] for x in have.get(t, [])}
+        slots.append({**s, "binding": pick, "connectors": providers, "offered": offered,
+                      "sources": [c for c in offered if pick == agent_config.ALL or c in pick],
+                      "counts": counts})
+    feeds = sorted({c for s in slots for c in s["sources"]})
+    return {"id": aid, "name": m["name"], "package": m["package"], "needs": m["needs"],
+            "description": m["description"], "examples": a.examples, "ready": ready, "status": status,
+            "large_model": m["large_model"], "network": m["network"], "sources": feeds, "slots": slots,
+            "connectors": sorted({cid for s in slots for cid in s["connectors"]}),
+            "settings": {"fields": m["settings"], "values": a.settings},
+            "author": m.get("author"), "package_name": m.get("package_name"), "package_version": m.get("package_version"),
+            "color": m.get("color"), "selftested": aid in (st.get("agents") or {}), "snapshot": snap}
+
+
 def state() -> dict:
     cfg = paths.load()
     p = cfg.get("plan")
     have = packages.installed()
-    ready = {a.ctx.agent_id for a in pipeline.ready_agents()} if have else set()
     conns = connections.all_connections()
     for c in conns:
         c["live"] = connections.consent_live(c)
+    live = [c for c in conns if c["live"]]
     conn_meta = packages.connectors()
     st = selftest.last() or {}
-    agents = []
-    for aid, m in packages.agents_meta().items():
-        a = packages.load_agent(aid)
-        needs = set(m["needs"]) - {"identifiers"}
-        feeds = [c["id"] for c in conns if needs & set((conn_meta.get(c["connector"]) or {}).get("provides", []))]
-        agents.append({"id": aid, "name": m["name"], "package": m["package"], "needs": m["needs"],
-                       "description": m["description"], "examples": a.examples, "ready": aid in ready,
-                       "large_model": m["large_model"], "sources": feeds,
-                       "connectors": [cid for cid, cm in conn_meta.items() if needs & set(cm["provides"])],
-                       "selftested": aid in (st.get("agents") or {}),
-                       "snapshot": snapshot.status(aid, pipeline.raw_records(a)) if aid in ready else None})
+    agents = [_agent_state(aid, m, conns, live, conn_meta, st) for aid, m in packages.agents_meta().items()]
+    for c in conns:
+        c["feeds"] = [a["id"] for a in agents if c["id"] in a["sources"]]
+        c["provides"] = [t for t in (conn_meta.get(c["connector"]) or {}).get("provides", []) if t != "identifiers"]
     pkgs = [{"id": pid, "name": m["name"], "version": m["version"], "author": m.get("author"),
              "description": m["description"], "agents": [a["id"] for a in m.get("agents", [])],
              "connectors": m.get("connectors", []), "permissions": m.get("permissions", {}),
@@ -218,6 +240,7 @@ def state() -> dict:
         "connectors": conn_meta,
         "sources": conns,
         "agents": agents,
+        "types": datatypes.summary(),
         "routines": rts,
         "scheduler": SCHED,
         "expiry_days": list(connections.EXPIRY_DAYS),
@@ -371,9 +394,29 @@ class Handler(BaseHTTPRequestHandler):
                 cfg.setdefault("pattern", meta.get("folder", {}).get("pattern", "*"))
                 return self._json(connections.consent_text(meta, {**cfg, "path": cfg.get("path") or "(choose a folder)"}))
             if p == "/api/sources/add":
+                feed = body.get("agents")
                 c = connections.add(body.get("connector", ""), body.get("config") or {}, label=body.get("label", ""),
-                                    expires_days=int(body.get("days") or 90))
+                                    expires_days=int(body.get("days") or 90),
+                                    agents=[str(x) for x in feed] if isinstance(feed, list) else None)
                 return self._json(c)
+            if p == "/api/bindings":
+                agent, rtype, srcs = body.get("agent", ""), body.get("type", ""), body.get("sources")
+                m = packages.agents_meta().get(agent)
+                if not m or rtype not in m["needs"]:
+                    return self._json({"error": "That agent doesn't use that kind of data."}, 400)
+                known = {c["id"] for c in connections.all_connections()}
+                if srcs != agent_config.ALL and not (isinstance(srcs, list) and set(map(str, srcs)) <= known):
+                    return self._json({"error": "Choose sources you have added."}, 400)
+                agent_config.set_binding(agent, rtype, srcs if srcs == agent_config.ALL else [str(x) for x in srcs])
+                return self._json({"ok": True})
+            if p == "/api/agents/settings":
+                m = packages.agents_meta().get(aid)
+                if not m:
+                    return self._json({"error": "That agent isn't installed."}, 400)
+                try:
+                    return self._json({"values": agent_config.set_settings(aid, m["settings"], body.get("values"))})
+                except ValueError as e:
+                    return self._json({"error": str(e)}, 400)
             if p == "/api/sources/refresh":
                 opts = {k: str(v) for k, v in (body.get("options") or {}).items() if v}
                 return self._json({"job": job(do_refresh, aid, opts)})

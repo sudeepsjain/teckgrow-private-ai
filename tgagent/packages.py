@@ -33,13 +33,16 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import __version__, audit, paths
+from . import __version__, audit, datatypes, paths
 from .agent_api import BaseAgent, Context
 from .download import extract_zip, sha256
 from .store import Store
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,39}$")
-TYPE_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+TYPE_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")         # a short key ("holdings") or a catalogue id
+SETTING_TYPES = ("choice", "number", "text", "toggle")
+HOST_RE = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+V2 = "0.4.0"                                              # the first core that reads manifest v2
 REQUIRED = ("id", "name", "version", "description", "permissions")
 KINDS = ("folder", "mcp")
 
@@ -71,7 +74,7 @@ def validate(m: dict) -> list[str]:
             errs.append(f"{where}: bad id")
         if c.get("kind") not in KINDS:
             errs.append(f"{where}: kind must be one of {KINDS}")
-        errs += [f"{where}: bad record type {t!r}" for t in c.get("provides", []) if not TYPE_RE.match(t)]
+        errs += [f"{where}: bad record type {t!r}" for t in c.get("provides", []) if not _type_ok(t, m)]
         if c.get("kind") == "mcp":
             mcp = c.get("mcp") or {}
             url = mcp.get("url", "")
@@ -91,11 +94,114 @@ def validate(m: dict) -> list[str]:
                 errs.append(f"{where}: missing '{k}'")
         if a.get("id") and not ID_RE.match(a["id"]):
             errs.append(f"{where}: bad id")
-        errs += [f"{where}: bad record type {t!r}" for t in a.get("needs", []) if not TYPE_RE.match(t)]
+        errs += _check_needs(a.get("needs", []), where, m)
+        errs += _check_settings(a.get("settings", {}), where)
+        perms = a.get("permissions") or {}
+        if not isinstance(perms, dict):
+            errs.append(f"{where}: permissions must be an object")
+        else:
+            net = perms.get("network", "none")
+            if net != "none" and not (isinstance(net, list) and net and all(isinstance(h, str) and HOST_RE.match(h) for h in net)):
+                errs.append(f"{where}: permissions.network must be \"none\" or a list of host names")
+            if perms.get("act", "never") != "never":
+                errs.append(f"{where}: permissions.act must be \"never\": agents can't act on your behalf")
+        if a.get("color") and not re.match(r"^#[0-9a-fA-F]{6}$", str(a["color"])):
+            errs.append(f"{where}: color must look like #2457c5")
+    if "types" in m:
+        errs += datatypes.validate_package_types(m["types"])
+    if _is_v2(m) and _ver(m.get("min_core") or "0") < _ver(V2):
+        errs.append(f"uses manifest v2 (needs with purposes, settings or types), so min_core must be {V2} or later")
     for r in m.get("requires", []):
         if not re.match(r"^[A-Za-z0-9_.\-]+(\[[A-Za-z0-9_,\-]+\])?([<>=!~]=?[\w.*]+)?(,[<>=!~]=?[\w.*]+)*$", r):
             errs.append(f"unusual requirement: {r!r}")
     return errs
+
+
+def _type_ok(t, m: dict) -> bool:
+    if not isinstance(t, str):
+        return False
+    if datatypes.ID_RE.match(t):
+        ids = {d["id"] for d in datatypes.core().values()} | {d.get("id") for d in (m.get("types") or {}).values()
+                                                              if isinstance(d, dict)}
+        return t in ids
+    return bool(TYPE_RE.match(t))
+
+
+def _is_v2(m: dict) -> bool:
+    return bool(m.get("types")) or any(isinstance(n, dict) for a in m.get("agents", []) for n in a.get("needs", [])) \
+        or any(a.get("settings") for a in m.get("agents", []))
+
+
+def _check_needs(needs, where: str, m: dict) -> list[str]:
+    if not isinstance(needs, list) or not needs:
+        return [f"{where}: needs must list at least one kind of data"]
+    errs, seen = [], set()
+    for n in needs:
+        t = n.get("type") if isinstance(n, dict) else n
+        if not _type_ok(t, m):
+            errs.append(f"{where}: bad or unknown record type {t!r}")
+            continue
+        if t in seen:
+            errs.append(f"{where}: {t} is listed twice")
+        seen.add(t)
+        if isinstance(n, dict):
+            if "required" in n and not isinstance(n["required"], bool):
+                errs.append(f"{where}: {t}.required must be true or false")
+            if len(str(n.get("purpose", ""))) > 120:
+                errs.append(f"{where}: {t}.purpose must be 120 characters or fewer")
+    return errs
+
+
+def _check_settings(settings, where: str) -> list[str]:
+    if not isinstance(settings, dict):
+        return [f"{where}: settings must map a name to a field"]
+    errs = []
+    for k, f in settings.items():
+        w = f"{where}: setting {k}"
+        if not re.match(r"^[a-z][a-z0-9_]{0,39}$", k) or not isinstance(f, dict):
+            errs.append(f"{w}: bad name or definition")
+            continue
+        if f.get("type") not in SETTING_TYPES:
+            errs.append(f"{w}: type must be one of {', '.join(SETTING_TYPES)}")
+            continue
+        if not f.get("label"):
+            errs.append(f"{w}: missing label")
+        if f["type"] == "choice" and not (isinstance(f.get("options"), list) and f["options"]):
+            errs.append(f"{w}: a choice needs options")
+        if "default" not in f:
+            errs.append(f"{w}: missing default")
+        elif setting_problem(f, f["default"]):
+            errs.append(f"{w}: default {setting_problem(f, f['default'])}")
+    return errs
+
+
+def setting_problem(f: dict, v) -> str:
+    """Why a value doesn't fit a setting's definition ("" if it does)."""
+    t = f.get("type")
+    if t == "toggle":
+        return "" if isinstance(v, bool) else "must be on or off"
+    if t == "choice":
+        return "" if v in f.get("options", []) else "must be one of " + ", ".join(map(str, f.get("options", [])))
+    if t == "number":
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return "must be a number"
+        if "min" in f and v < f["min"] or "max" in f and v > f["max"]:
+            return f"must be between {f.get('min', '…')} and {f.get('max', '…')}"
+        return ""
+    return "" if isinstance(v, str) and len(v) <= 200 else "must be text of 200 characters or fewer"
+
+
+def slots(a: dict, cat: dict | None = None) -> list[dict]:
+    """An agent's needs as one entry per kind of data: key, required, purpose.
+    In a 0.3 manifest needs are plain strings, so required is None: not stated."""
+    out = []
+    for n in a.get("needs", []):
+        if isinstance(n, dict):
+            out.append({"type": datatypes.key(n["type"], cat), "required": n.get("required", True),
+                        "purpose": n.get("purpose", "")})
+        else:
+            out.append({"type": datatypes.key(n, cat), "required": None, "purpose": ""})
+    return out
 
 
 # ---- adding a package from a zip or a folder ----------------------------------------------
@@ -123,13 +229,27 @@ def install_info(package_id: str) -> dict:
 
 
 def connectors() -> dict[str, dict]:
-    """Every installed connector: id -> its manifest entry, plus the package it belongs to."""
-    return {c["id"]: {**c, "package": pid} for pid, m in installed().items() for c in m.get("connectors", [])}
+    """Every installed connector: id -> its manifest entry, plus the package it belongs to.
+    `provides` is given as short keys, however the manifest names the types."""
+    cat = datatypes.catalogue()
+    return {c["id"]: {**c, "package": pid, "provides": [datatypes.key(t, cat) for t in c.get("provides", [])]}
+            for pid, m in installed().items() for c in m.get("connectors", [])}
 
 
 def agents_meta() -> dict[str, dict]:
-    return {a["id"]: {**a, "package": pid, "large_model": m["permissions"]["large_model"]}
-            for pid, m in installed().items() for a in m.get("agents", [])}
+    """Every installed agent. `needs` is a list of short keys (what 0.3 code expects); `slots` has
+    the same kinds of data with whether each is required and why the agent wants it."""
+    cat = datatypes.catalogue()
+    out = {}
+    for pid, m in installed().items():
+        for a in m.get("agents", []):
+            sl = slots(a, cat)
+            perms = a.get("permissions") or {}
+            out[a["id"]] = {**a, "package": pid, "large_model": perms.get("large_model", m["permissions"]["large_model"]),
+                            "needs": [s["type"] for s in sl], "slots": sl, "settings": a.get("settings") or {},
+                            "network": perms.get("network", "none"), "author": m.get("author"),
+                            "package_name": m.get("name"), "package_version": m.get("version")}
+    return out
 
 
 def _pip_install(reqs: list[str]) -> None:
@@ -190,11 +310,13 @@ def _summary(m: dict, mf: Path, have: dict) -> dict:
     errs += [f"{x['id']!r} is already used by the installed package {taken[x['id']]!r}"
              for x in m.get("connectors", []) + m.get("agents", []) if x.get("id") in taken]
     old = have.get(m.get("id"), {}).get("version")
+    cat = {**datatypes.catalogue(), **{k: {**d, "key": k} for k, d in (m.get("types") or {}).items() if isinstance(d, dict)}}
     if old and not errs and _ver(m["version"]) < _ver(old):
         errs.append(f"version {m['version']} is older than the installed {old}")
     return {"id": m.get("id"), "name": m.get("name"), "version": m.get("version"), "author": m.get("author"),
             "category": m.get("category"), "description": m.get("description"),
-            "agents": m.get("agents", []), "connectors": m.get("connectors", []),
+            "agents": [{**a, "needs": [sl["type"] for sl in slots(a, cat)], "slots": slots(a, cat)} for a in m.get("agents", [])],
+            "connectors": [{**c, "provides": [datatypes.key(t, cat) for t in c.get("provides", [])]} for c in m.get("connectors", [])],
             "permissions": m.get("permissions", {}), "requires": m.get("requires", []),
             "sample_note": (m.get("sample") or {}).get("note", ""), "installed_version": old,
             "errors": errs, "folder": mf.parent.as_posix()}
@@ -305,6 +427,8 @@ def remove(package_id: str, delete_data: bool = False) -> None:
     if delete_data:
         for a in m.get("agents", []):
             shutil.rmtree(paths.DATA / "agents" / a["id"], ignore_errors=True)
+            from . import agent_config
+            agent_config.forget_agent(a["id"])
 
 
 # ---- loading -----------------------------------------------------------------------------

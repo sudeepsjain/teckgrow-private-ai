@@ -56,20 +56,30 @@ def counts(conn_id: str) -> dict[str, int]:
     return {k: len(v) for k, v in store.read(_file(conn_id))["records"].items()}
 
 
-def load(types: list[str], conns: list[dict], corrected: bool = True, include_excluded: bool = False) -> dict[str, list]:
+def load(types: list[str], conns: list[dict], corrected: bool = True, include_excluded: bool = False,
+         per_type: dict[str, list[dict]] | None = None) -> dict[str, list]:
     """Records of the given types from the given (live) connections, with your corrections applied.
-    Nothing else is returned."""
+    `per_type` narrows each type to the connections an agent is bound to. Nothing else is returned."""
     out: dict[str, list] = {t: [] for t in types}
     for c in conns:
         if not exists(c["id"]):
             continue
         recs = store.read(_file(c["id"]))["records"]
         for t in types:
+            if per_type is not None and c["id"] not in {x["id"] for x in per_type.get(t, [])}:
+                continue
             out[t].extend(recs.get(t, []))
     if corrected:
         from . import corrections
         out = corrections.apply(out, include_excluded=include_excluded)
     return out
+
+
+def for_agent(agent, conns: list[dict], **kw) -> dict[str, list]:
+    """The records one agent may see: its declared types, from the live sources it is bound to."""
+    from . import agent_config
+    types = list(dict.fromkeys(agent.needs))
+    return load(types, conns, per_type=agent_config.allowed(agent.ctx.agent_id, types, conns), **kw)
 
 
 def _as_of(r) -> str | None:

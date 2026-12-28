@@ -1,0 +1,55 @@
+{
+  "id": "finance.policy/1",
+  "key": "policies",
+  "label": "Insurance policies",
+  "description": "Life, health and other policies: cover, premium and renewal date.",
+  "schema": {
+    "type": "object",
+    "required": [
+      "type",
+      "insurer"
+    ],
+    "properties": {
+      "type": {
+        "type": "string"
+      },
+      "insurer": {
+        "type": "string"
+      },
+      "policy_number": {
+        "type": "string"
+      },
+      "insured": {
+        "type": "string"
+      },
+      "sum_assured": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "premium": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "frequency": {
+        "type": "string"
+      },
+      "next_due": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date"
+      },
+      "nominee": {
+        "type": "string"
+      },
+      "note": {
+        "type": "string"
+      }
+    }
+  }
+}

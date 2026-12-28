@@ -1,0 +1,43 @@
+{
+  "id": "finance.transaction/1",
+  "key": "transactions",
+  "label": "Transactions",
+  "description": "Bank and card transactions: date, amount and description.",
+  "schema": {
+    "type": "object",
+    "required": [
+      "date",
+      "amount"
+    ],
+    "properties": {
+      "date": {
+        "type": "string",
+        "format": "date"
+      },
+      "amount": {
+        "type": "number"
+      },
+      "narration": {
+        "type": "string"
+      },
+      "account": {
+        "type": "string"
+      },
+      "institution": {
+        "type": "string"
+      },
+      "balance": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "ref": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      }
+    }
+  }
+}

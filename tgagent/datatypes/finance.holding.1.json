@@ -1,0 +1,58 @@
+{
+  "id": "finance.holding/1",
+  "key": "holdings",
+  "label": "Holdings",
+  "description": "Shares, funds and other investments you hold, with their value.",
+  "schema": {
+    "type": "object",
+    "required": [
+      "name",
+      "value"
+    ],
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "value": {
+        "type": "number"
+      },
+      "symbol": {
+        "type": "string"
+      },
+      "isin": {
+        "type": "string"
+      },
+      "folio": {
+        "type": "string"
+      },
+      "units": {
+        "type": "number"
+      },
+      "price": {
+        "type": "number"
+      },
+      "cost": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "as_of": {
+        "type": "string",
+        "format": "date"
+      },
+      "asset_class": {
+        "type": "string"
+      },
+      "sector": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "institution": {
+        "type": "string"
+      }
+    }
+  }
+}

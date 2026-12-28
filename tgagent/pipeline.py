@@ -23,7 +23,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import authority, connections, corrections, llm, masking, packages, records, router, slm, snapshot
+from . import agent_config, authority, connections, corrections, llm, masking, packages, records, router, slm, snapshot
 
 EXPLAIN_SYSTEM = (
     "You explain a person's own data to them in plain English. Use only the facts given. Copy every number "
@@ -82,25 +82,43 @@ def data_dates(prov: dict) -> str:
                              for x in prov["sources"] if re.match(r"\d{4}-\d\d", x.get("as_of") or "")}))
 
 
+SUPPORTING = {"identifiers", "profile"}     # useful, but on their own not enough to answer anything
+
+
+def slot_sources(aid: str, meta: dict, conns: list[dict] | None = None) -> dict[str, list[dict]]:
+    """For each kind of data the agent needs: the live sources it is bound to that hold records of it,
+    with how many."""
+    conns = connections.live() if conns is None else conns
+    allowed = agent_config.allowed(aid, meta["needs"], conns)
+    counts = {c["id"]: records.counts(c["id"]) for c in conns}
+    return {t: [{"id": c["id"], "count": counts[c["id"]].get(t, 0)} for c in allowed.get(t, [])
+                if counts[c["id"]].get(t)] for t in meta["needs"]}
+
+
+def is_ready(meta: dict, have: dict[str, list]) -> bool:
+    """Ready when every required kind of data has a source. A 0.3 manifest doesn't say which are
+    required, so there one kind of data with records (other than identifiers or a profile) is enough."""
+    stated = [s for s in meta["slots"] if s["required"] is not None]
+    if any(s["required"] for s in stated):
+        return all(have.get(s["type"]) for s in stated if s["required"])
+    return any(have.get(t) for t in set(meta["needs"]) - SUPPORTING)
+
+
 def ready_agents() -> list:
-    """Agents with at least one record they need, from a source whose consent is live."""
+    """Agents that have the data they need, from live sources they are bound to."""
     conns = connections.live()
-    out = []
-    for aid, meta in packages.agents_meta().items():
-        have = set()
-        for c in conns:
-            have |= {t for t, n in records.counts(c["id"]).items() if n}
-        if have & (set(meta["needs"]) - {"identifiers", "profile"}):
-            out.append(packages.load_agent(aid))
-    return out
+    return [packages.load_agent(aid) for aid, meta in packages.agents_meta().items()
+            if is_ready(meta, slot_sources(aid, meta, conns))]
 
 
 def agent_data(agent) -> tuple[dict, dict]:
     """The records the agent declared (and nothing else), its derived view, and their provenance."""
     conns = connections.live()
-    raw = records.load(agent.needs, conns)
+    allowed = agent_config.allowed(agent.ctx.agent_id, agent.needs, conns)
+    raw = records.for_agent(agent, conns)
     providers = _providers(agent.needs)
-    prov = records.provenance(raw, agent.needs, [c for c in conns if c["connector"] in providers],
+    feeding = {c["id"] for cs in allowed.values() for c in cs}
+    prov = records.provenance(raw, agent.needs, [c for c in conns if c["connector"] in providers and c["id"] in feeding],
                               stale_days=agent.stale_days)
     prov["expired"] = [authority.expired_consent(c["label"], c["consent"]["expires"])
                        for c in connections.all_connections()
@@ -110,15 +128,15 @@ def agent_data(agent) -> tuple[dict, dict]:
 
 def raw_records(agent) -> dict:
     """The agent's records as the sources gave them, before your corrections (for the snapshot fingerprint)."""
-    return records.load(agent.needs, connections.live(), corrected=False)
+    return records.for_agent(agent, connections.live(), corrected=False)
 
 
 def snapshot_view(agent_id: str) -> dict:
     """What an agent sees, for you to check, correct and confirm."""
     agent = packages.load_agent(agent_id)
     conns = connections.live()
-    rows = agent.view(records.load(agent.needs, conns, include_excluded=True))
-    totals = agent.view(records.load(agent.needs, conns))
+    rows = agent.view(records.for_agent(agent, conns, include_excluded=True))
+    totals = agent.view(records.for_agent(agent, conns))
     snap = agent.snapshot(rows, totals)
     sections = []
     for sec in snap.get("sections", []):

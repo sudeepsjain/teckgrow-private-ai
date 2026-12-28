@@ -1,0 +1,37 @@
+{
+  "id": "research.note/1",
+  "key": "research_notes",
+  "label": "Research notes",
+  "description": "Notes from a research provider: title, date, the companies covered and the text.",
+  "schema": {
+    "type": "object",
+    "required": [
+      "title",
+      "date"
+    ],
+    "properties": {
+      "title": {
+        "type": "string"
+      },
+      "date": {
+        "type": "string",
+        "format": "date"
+      },
+      "symbols": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "body": {
+        "type": "string"
+      },
+      "vendor": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      }
+    }
+  }
+}

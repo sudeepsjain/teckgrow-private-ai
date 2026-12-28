@@ -1,0 +1,28 @@
+{
+  "id": "finance.sip_purchase/1",
+  "key": "sip_purchases",
+  "label": "SIP purchases",
+  "description": "Each mutual fund instalment bought: date, amount and units.",
+  "schema": {
+    "type": "object",
+    "required": [
+      "date",
+      "amount"
+    ],
+    "properties": {
+      "date": {
+        "type": "string",
+        "format": "date"
+      },
+      "amount": {
+        "type": "number"
+      },
+      "units": {
+        "type": "number"
+      },
+      "code": {
+        "type": "string"
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "id": "finance.account/1",
+  "key": "accounts",
+  "label": "Bank balances",
+  "description": "Balances of bank and broker cash accounts.",
+  "schema": {
+    "type": "object",
+    "required": [
+      "balance"
+    ],
+    "properties": {
+      "balance": {
+        "type": "number"
+      },
+      "account": {
+        "type": "string"
+      },
+      "institution": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "as_of": {
+        "type": "string",
+        "format": "date"
+      }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "id": "finance.liability/1",
+  "key": "liabilities",
+  "label": "Loans",
+  "description": "Home, car, personal and other loans outstanding.",
+  "schema": {
+    "type": "object",
+    "required": [
+      "name",
+      "value"
+    ],
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "value": {
+        "type": "number"
+      },
+      "asset_class": {
+        "type": "string"
+      },
+      "as_of": {
+        "type": "string",
+        "format": "date"
+      },
+      "note": {
+        "type": "string"
+      }
+    }
+  }
+}
