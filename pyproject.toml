@@ -26,4 +26,4 @@ build-backend = "setuptools.build_meta"
 include = ["tgagent*"]
 
 [tool.setuptools.package-data]
-"tgagent.ui" = ["static/*"]
+"tgagent.ui" = ["static/*", "static/fonts/*"]

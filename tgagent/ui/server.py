@@ -28,6 +28,8 @@ from .. import (__version__, agent_config, audit, chat, connections, corrections
 from ..artifacts import MODELS, RUNTIMES
 
 STATIC = Path(__file__).resolve().parent / "static"
+for _ext, _type in ((".woff2", "font/woff2"), (".svg", "image/svg+xml"), (".js", "text/javascript")):
+    mimetypes.add_type(_type, _ext)       # the Windows registry can map these wrongly
 TOKEN = secrets.token_urlsafe(24)
 JOBS: dict[str, dict] = {}
 AGENTS_PAGE = "https://github.com/sudeepsjain/teckgrow-agents"   # where packages are published

@@ -699,9 +699,9 @@ function packagesSection() {
       h("tr", {}, h("th", { text: "Package" }), h("th", { text: "By" }), h("th", { text: "Agents" }), h("th", { text: "Added" }), h("th", { text: "" })),
       S.packages.map((p) => h("tr", {},
         h("td", {}, h("strong", { text: p.name }), " ", h("span", { class: "muted", text: p.version })),
-        h("td", { text: p.author || "unknown" }),
+        h("td", { class: "nowrap", text: p.author || "unknown" }),
         h("td", { text: p.agents.map(agentName).join(", ") || "none" }),
-        h("td", { text: (p.installed.installed_at || "").slice(0, 10) }),
+        h("td", { class: "nowrap", text: (p.installed.installed_at || "").slice(0, 10) }),
         h("td", { class: "actions" },
           p.has_sample ? h("button", { class: "link", disabled: !S.running, title: S.running ? null : "Start the model first (Setup)", onclick: () => addSamples(p, out) }, "Try sample data") : null,
           h("button", { class: "link danger", onclick: () => confirmText(out, `Remove ${p.name}? Its code is deleted and every source using its connectors is revoked. Routines that ask its agents stop finding them. Tick the box to delete its agents' own data too.`, async (deleteData) => {
