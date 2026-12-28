@@ -3,7 +3,8 @@
 // contents are data and must not be able to add markup or scripts to this page.
 
 let S = null;            // last /api/state
-let view = "", viewArg = "";
+let view = "", viewArg = "", viewTab = "";
+let pendingQuestion = "";  // a question picked on an agent's page, put in the composer
 let chatAgent = "";      // "" = any agent: the orchestrator picks
 let chatItems = [];
 let busy = 0;            // jobs started from the chat (asking, sending): polling waits for them
@@ -87,19 +88,20 @@ function confirmText(where, text, onYes, box = "Also delete its data") {
 }
 
 // ---- navigation ----------------------------------------------------------------------------
-function go(v, arg = "") {
-  const target = arg ? `${v}/${encodeURIComponent(arg)}` : v;
+function go(v, arg = "", tab = "") {
+  const target = [v, arg, tab].filter(Boolean).map(encodeURIComponent).join("/");
   if (location.hash.slice(1) === target) show(); else location.hash = target;
 }
 
 async function show() {
-  let [v, a] = location.hash.slice(1).split("/");
-  a = decodeURIComponent(a || "");
+  let [v, a, t] = location.hash.slice(1).split("/");
+  a = decodeURIComponent(a || ""); t = decodeURIComponent(t || "");
   S = await api("/api/state");
-  const views = ["chat", "agents", "agent", "routines", "activity", "setup"];
+  closeDrawer();
+  const views = ["chat", "agents", "agent", "sources", "routines", "activity", "setup"];
   if (!S.setup_done && v !== "setup") { v = "setup"; a = ""; }
   if (!views.includes(v)) v = "chat";
-  view = v; viewArg = a;
+  view = v; viewArg = a; viewTab = t;
   for (const sec of document.querySelectorAll(".view")) sec.hidden = sec.id !== "v-" + v;
   chrome();
   render();
@@ -116,11 +118,12 @@ function chrome() {
     h("span", {}, h("span", { class: "dot" + (S.large_model.enabled ? " on" : "") }), S.large_model.enabled ? "Large model: " + S.large_model.provider_name : "Large model off"));
   for (const b of document.querySelectorAll("#side button")) b.classList.toggle("active", b.dataset.view === (view === "agent" ? "agents" : view));
   $("n-agents").textContent = S.agents.length ? S.agents.length : "";
+  $("n-sources").textContent = S.sources.length ? S.sources.length : "";
   $("n-routines").textContent = S.routines.length ? S.routines.length : "";
 }
 
 function render() {
-  ({ setup: renderSetup, chat: renderChat, agents: renderAgents, agent: renderAgent, routines: renderRoutines, activity: renderActivity })[view]();
+  ({ setup: renderSetup, chat: renderChat, agents: renderAgents, agent: renderAgent, sources: renderSources, routines: renderRoutines, activity: renderActivity })[view]();
 }
 
 async function refresh() { S = await api("/api/state"); chrome(); render(); }
@@ -328,6 +331,7 @@ function renderChat() {
     h("option", { value: "", selected: chatAgent ? null : true, text: S.agents.length > 1 ? "Any agent: the orchestrator picks" : "Any agent" }),
     ...S.agents.map((a) => h("option", { value: a.id, selected: a.id === chatAgent ? true : null, text: a.name + (a.ready ? "" : " (no data yet)") })));
   composer.btn.disabled = !S.running || !S.agents.length;
+  if (pendingQuestion) { composer.ta.value = pendingQuestion; pendingQuestion = ""; setTimeout(() => { grow(composer.ta); composer.ta.focus(); }, 0); }
   composerNote();
   const top = fill("chat-top");
   if (!S.running) {
@@ -499,7 +503,7 @@ function provenanceView(p) {
 
 function snapshotNote(st, agentId) {
   if (!st || st.state === "confirmed") return null;
-  return h("div", { class: "note" }, st.text + " ", h("button", { class: "link", onclick: () => go("agent", agentId) }, "Check it"));
+  return h("div", { class: "note" }, st.text + " ", h("button", { class: "link", onclick: () => go("agent", agentId, "check") }, "Check it"));
 }
 
 function checkTable(s) {
@@ -555,7 +559,7 @@ function answerView(r, it) {
   }
   if (r.status === "no_data") {
     return h("div", { class: "assistant" }, markdown(r.answer),
-      h("button", { class: "secondary", onclick: () => go("agent", r.agent) }, `Set up ${r.agent_name}`));
+      h("button", { class: "secondary", onclick: () => go("agent", r.agent, "data") }, `Set up ${r.agent_name}`));
   }
   if (r.status === "answered" || r.status === "withheld") {
     return h("div", { class: "assistant" },
@@ -576,29 +580,154 @@ function answerView(r, it) {
 }
 
 // ---- agents ---------------------------------------------------------------------------------
-const TYPE_TEXT = (types) => types.filter((t) => t !== "identifiers").join(", ");
+// ---- agents, sources and their side panels -------------------------------------------------
+// Every screen here is drawn from each agent's signature (its manifest): the kinds of data it
+// needs, why, its settings and what it may do. Sources are connected once and can feed several agents.
+const typeLabel = (t) => (S.types[t] || {}).label || t.replace(/_/g, " ");
+const TYPE_TEXT = (types) => types.filter((t) => t !== "identifiers").map(typeLabel).join(", ");
+const srcById = (id) => S.sources.find((c) => c.id === id);
+const KIND = { folder: "Folder", mcp: "MCP" };
+const PALETTE = ["#2457c5", "#1f7a4d", "#7a4fc2", "#b4532a", "#0f6f86", "#5b6878"];
+const STATUS = { ready: ["Ready", "p-ok"], check: ["Check data", "p-warn"], needs: ["Needs data", "p-idle"] };
 
-function agentBadge(a) {
-  if (!a.ready) return h("span", { class: "badge warn", text: "needs data" });
-  if (!a.snapshot || a.snapshot.state !== "confirmed") return h("span", { class: "badge warn", text: "data not confirmed" });
-  return h("span", { class: "badge pass", text: "ready" });
+function ago(iso) {
+  if (!iso) return "";
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 864e5);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : days < 45 ? `${days} days ago` : iso.slice(0, 10);
 }
 
+function agentIcon(a, big) {
+  const el = h("span", { class: "icon" + (big ? " big" : ""), "aria-hidden": "true", text: (a.name || "?").trim()[0].toUpperCase() });
+  let n = 0;
+  for (const ch of a.id) n = (n * 31 + ch.charCodeAt(0)) % 997;
+  el.style.background = a.color || PALETTE[n % PALETTE.length];   // set through the DOM, which the page's CSP allows
+  return el;
+}
+
+function pill(text, kind) { return h("span", { class: "pill " + kind, text }); }
+function statusPill(a) { const [t, k] = STATUS[a.status] || STATUS.needs; return pill(t, k); }
+function agentBadge(a) { return statusPill(a); }
+
+function slotHas(slot) { return Object.values(slot.counts || {}).some((n) => n > 0); }
+function lastRead(ids) {
+  const at = ids.map((id) => (srcById(id) || {}).status).filter((s) => s && s.at).map((s) => s.at).sort().pop();
+  return at ? ago(at) : "";
+}
+
+function toast(text, action, onAction) {
+  const el = h("div", { class: "toast", role: "status" }, h("span", { text }),
+    action ? h("button", { class: "link", onclick: () => { el.remove(); onAction(); } }, action) : null,
+    h("button", { class: "x", "aria-label": "Dismiss", onclick: () => el.remove() }, "×"));
+  $("toasts").append(el);
+  setTimeout(() => el.remove(), 12000);
+}
+
+// ---- the side panel (one at a time) ----
+let drawerClosed = null;
+function openDrawer(title, body, opts = {}) {
+  $("drawer-title").textContent = title;
+  $("drawer-body").replaceChildren(body);
+  $("drawer").classList.toggle("wide", !!opts.wide);
+  $("drawer").hidden = false; $("scrim").hidden = false;
+  document.body.classList.add("drawer-open");
+  drawerClosed = opts.onClose || null;
+  setTimeout(() => { const f = $("drawer-body").querySelector("input, select, button, textarea"); (f || $("drawer-x")).focus(); }, 30);
+}
+function closeDrawer() {
+  if ($("drawer").hidden) return;
+  $("drawer").hidden = true; $("scrim").hidden = true;
+  document.body.classList.remove("drawer-open");
+  const cb = drawerClosed; drawerClosed = null;
+  if (cb) cb();
+}
+$("drawer-x").addEventListener("click", closeDrawer);
+$("scrim").addEventListener("click", closeDrawer);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+
+// ---- Agents ----
 function renderAgents() {
   const box = fill("agents-body");
+  box.append(h("div", { class: "page-head" },
+    h("div", {}, h("h1", { text: "Agents" }),
+      h("p", { class: "lead", text: "Each agent answers from the data you connect. Open one to choose where its data comes from, change its settings or check what it sees." })),
+    h("button", { class: "primary", onclick: addAgentDrawer }, "+ Add an agent")));
+  if (!S.agents.length) {
+    box.append(h("div", { class: "card empty-card" }, h("h2", { text: "No agents yet" }),
+      h("p", {}, "Agents come as packages. Download one from the ",
+        h("a", { href: S.agents_page, target: "_blank", rel: "noopener noreferrer", text: "TeckGrow agents page" }), ", then add it here."),
+      h("button", { class: "primary", onclick: addAgentDrawer }, "+ Add an agent")));
+    return;
+  }
+  box.append(h("div", { class: "cards" }, S.agents.map(agentCard)));
+  box.append(packagesSection());
+}
+
+function agentCard(a) {
+  const missing = a.slots.filter((s) => s.required && !slotHas(s));
+  let foot, action;
+  if (a.status === "needs") {
+    foot = missing.length ? `Needs ${missing.map((s) => typeLabel(s.type).toLowerCase()).join(" and ")}` : "Connect a source to start";
+    action = h("button", { class: "primary sm", onclick: (e) => { e.stopPropagation(); go("agent", a.id, "data"); } }, "Set up");
+  } else if (a.status === "check") {
+    foot = a.snapshot && a.snapshot.state === "changed" ? "Data changed since you checked it" : "Not checked yet";
+    action = h("button", { class: "secondary sm", onclick: (e) => { e.stopPropagation(); go("agent", a.id, "check"); } }, "Check data");
+  } else {
+    foot = "Checked · read " + (lastRead(a.sources) || "recently");
+    action = h("button", { class: "secondary sm", onclick: (e) => { e.stopPropagation(); chatAgent = a.id; go("chat"); } }, "Ask");
+  }
+  const open = () => go("agent", a.id);
+  return h("article", { class: "card acard", tabindex: "0", "aria-label": `${a.name}: ${STATUS[a.status][0]}`, onclick: open,
+    onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) open(); } },
+    h("div", { class: "ahead" }, agentIcon(a),
+      h("div", { class: "grow" }, h("h3", { text: a.name }), h("div", { class: "by one-line", title: `${a.package_name || a.package} ${a.package_version || ""}`, text: `By ${a.author || "an unknown author"} · version ${a.package_version || "?"}` })),
+      statusPill(a)),
+    h("p", { class: "desc", text: a.description }),
+    h("div", { class: "chips" }, a.slots.map((s) => {
+      const has = slotHas(s);
+      const cls = has ? "have" : s.required ? "miss" : "opt";
+      const tip = has ? "connected" : s.required ? "needed, not connected" : s.required === false ? "optional, not connected" : "not connected";
+      return h("span", { class: "chip " + cls, title: `${typeLabel(s.type)}: ${tip}`, text: typeLabel(s.type) + (cls === "opt" && s.required === false ? " (optional)" : "") });
+    })),
+    h("div", { class: "afoot" }, h("span", { text: foot }), action));
+}
+
+function packagesSection() {
+  const out = h("div");
+  return h("section", { class: "packages" }, h("h2", { text: "Packages" }),
+    h("p", { class: "msg", text: "Agents and the connectors that feed them come in packages. Removing one revokes the sources that use its connectors." }),
+    h("div", { class: "card flush" }, h("div", { class: "scroll" }, h("table", { class: "plain" },
+      h("tr", {}, h("th", { text: "Package" }), h("th", { text: "By" }), h("th", { text: "Agents" }), h("th", { text: "Added" }), h("th", { text: "" })),
+      S.packages.map((p) => h("tr", {},
+        h("td", {}, h("strong", { text: p.name }), " ", h("span", { class: "muted", text: p.version })),
+        h("td", { text: p.author || "unknown" }),
+        h("td", { text: p.agents.map(agentName).join(", ") || "none" }),
+        h("td", { text: (p.installed.installed_at || "").slice(0, 10) }),
+        h("td", { class: "actions" },
+          p.has_sample ? h("button", { class: "link", disabled: !S.running, title: S.running ? null : "Start the model first (Setup)", onclick: () => addSamples(p, out) }, "Try sample data") : null,
+          h("button", { class: "link danger", onclick: () => confirmText(out, `Remove ${p.name}? Its code is deleted and every source using its connectors is revoked. Routines that ask its agents stop finding them. Tick the box to delete its agents' own data too.`, async (deleteData) => {
+            try { await api("/api/packages/remove", { id: p.id, delete_data: deleteData }); await refresh(); toast(`Removed ${p.name}.`); } catch (e) { error(out, e); }
+          }) }, "Remove"))))))),
+    out);
+}
+
+async function addSamples(p, out) {
+  try {
+    const r = await runJob("/api/packages/sample", { id: p.id }, out);
+    await refresh();
+    toast(`Added ${r.length} sample sources with made-up data. Check each agent's data before relying on its answers.`);
+  } catch (e) { error(out, e); }
+}
+
+function addAgentDrawer() {
   const out = h("div");
   const file = h("input", { type: "file", id: "pkg-file", accept: ".zip,application/zip" });
-  box.append(h("div", { class: "card add" },
-    h("h2", { text: "Add an agent" }),
+  openDrawer("Add an agent", h("div", {},
     h("p", {}, "Download an agent package (a .zip file) from the ",
       h("a", { href: S.agents_page, target: "_blank", rel: "noopener noreferrer", text: "TeckGrow agents page" }),
-      ", then choose it here. You'll see what it reads and what it may reach before anything is installed."),
+      ", then choose it here. You'll see what each agent reads and what each connector may reach before anything is installed."),
     h("label", { for: "pkg-file", text: "Agent package (.zip)" }),
     h("div", { class: "row" }, file, h("button", { class: "primary", onclick: () => upload(file, out) }, "Upload and review")),
-    out));
-  if (!S.packages.length) { box.append(h("p", { class: "msg", text: "No agents yet." })); return; }
-  box.append(h("h2", { text: "Your agents" }));
-  for (const p of S.packages) box.append(packageCard(p));
+    out), { wide: true });
 }
 
 async function upload(input, out) {
@@ -650,188 +779,361 @@ function previewView(pv, out) {
         if (!ids.length) return error(res, new Error("Tick at least one package."));
         try {
           const done = await runJob("/api/agents/install", { token: pv.token, ids }, res);
+          closeDrawer();
           await refresh();
-          $("agents-body").prepend(h("div", { class: "why" }, h("strong", { text: `Installed ${done.map((m) => m.name + " " + m.version).join(", ")}.` }),
-            h("div", { class: "msg", text: "Open an agent below to try it with sample data or add your own sources. Then run the self-test again, so the new agent is tested on this machine." }),
-            h("button", { class: "link", onclick: () => go("setup", "test") }, "Run the self-test")));
+          toast(`Installed ${done.map((m) => m.name + " " + m.version).join(", ")}. Run the self-test so its agents are tested on this machine.`, "Run the self-test", () => go("setup", "test"));
         } catch (e) { error(res, e); }
       } }, installable.length > 1 ? "Install the ticked packages" : "Install") : null,
       h("button", { class: "secondary", onclick: async () => { await api("/api/agents/discard", { token: pv.token }); out.replaceChildren(); } }, "Cancel")),
     res);
 }
 
-function packageCard(p) {
-  const out = h("div");
-  const card = h("div", { class: "card" },
-    h("div", { class: "row spread" }, h("h3", { text: p.name }), h("span", { class: "meta", text: `v${p.version} · by ${p.author || "unknown"}` + (p.installed.installed_at ? ` · added ${p.installed.installed_at.slice(0, 10)}` : "") })),
-    ...p.agents.map((id) => {
-      const a = S.agents.find((x) => x.id === id);
-      if (!a) return null;
-      return h("div", { class: "agent-row" },
-        h("div", {}, h("div", { class: "row tight" }, h("strong", { text: a.name }), agentBadge(a)), h("div", { class: "meta", text: a.description })),
-        h("button", { class: "secondary", onclick: () => go("agent", a.id) }, "Open"));
-    }),
-    h("div", { class: "row" },
-      p.has_sample ? h("button", { class: "link", disabled: !S.running, onclick: () => addSamples(p, out) }, "Try it with sample data") : null,
-      h("button", { class: "link", onclick: () => confirmText(out, `Remove ${p.name}? Its code is deleted and every source using its connectors is revoked. Routines that ask its agents stop finding them. Tick the box to delete its agents' own data too.`, async (deleteData) => {
-        try { await api("/api/packages/remove", { id: p.id, delete_data: deleteData }); await refresh(); } catch (e) { error(out, e); }
-      }) }, "Remove")),
-    p.sample_note && p.has_sample ? h("p", { class: "meta", text: p.sample_note }) : null, out);
-  return card;
-}
-
-async function addSamples(p, out) {
-  try {
-    const r = await runJob("/api/packages/sample", { id: p.id }, out);
-    await refresh();
-    const where = view === "agent" ? $("agent-body") : $("agents-body");
-    where.prepend(h("div", { class: "why", text: `Added ${r.length} sample source(s): ` + r.map((x) => `${x.result} (${x.message})`).join("; ") }));
-  } catch (e) { error(out, e); }
-}
+// ---- one agent: Overview · Data · Settings · Activity ----
+const TABS = [["overview", "Overview"], ["data", "Data"], ["settings", "Settings"], ["activity", "Activity"]];
 
 function renderAgent() {
   const a = S.agents.find((x) => x.id === viewArg);
   const box = fill("agent-body");
   if (!a) { box.append(h("p", { text: "That agent isn't installed." }), h("button", { class: "primary", onclick: () => go("agents") }, "Back to agents")); return; }
+  const openCheck = viewTab === "check";
+  const tab = openCheck ? "data" : (TABS.some(([t]) => t === viewTab) ? viewTab : "overview");
   const pkg = S.packages.find((p) => p.id === a.package) || {};
-  const out = h("div");
-  put(box,
+  const perms = [a.network === "none" ? "no internet of its own" : "may reach " + a.network.join(", "), "never acts"];
+  box.append(
     h("button", { class: "link back", onclick: () => go("agents") }, "← Agents"),
-    h("div", { class: "row spread" }, h("h1", { text: a.name }), agentBadge(a)),
+    h("div", { class: "page-head agent-head" },
+      h("div", { class: "who" }, agentIcon(a, true),
+        h("div", {}, h("h1", {}, a.name, " ", statusPill(a)),
+          h("div", { class: "by", text: `${a.author || "Unknown author"} · ${pkg.name || a.package} ${pkg.version || ""} · ${perms.join(" · ")}` }))),
+      h("button", { class: "primary", disabled: !a.ready || null, title: a.ready ? null : "Connect its data first", onclick: () => { chatAgent = a.id; go("chat"); } }, `Ask ${a.name}`)),
+    h("nav", { class: "tabs", role: "tablist", "aria-label": `${a.name} sections` }, TABS.map(([t, label]) =>
+      h("button", { role: "tab", "aria-selected": t === tab ? "true" : "false", class: t === tab ? "on" : "", onclick: () => go("agent", a.id, t) }, label))));
+  const body = h("div", { class: "tab-body" });
+  box.append(body);
+  ({ overview: agentOverview, data: agentData, settings: agentSettings, activity: agentActivity })[tab](a, pkg, body);
+  if (openCheck) {                 // once: the address becomes the Data tab, so a refresh doesn't reopen the panel
+    viewTab = "data";
+    history.replaceState(null, "", `#agent/${encodeURIComponent(a.id)}/data`);
+    if (a.ready) checkDrawer(a);
+  }
+}
+
+function agentOverview(a, pkg, body) {
+  const slots = a.slots;
+  const have = slots.filter(slotHas).length;
+  const missing = slots.filter((s) => s.required && !slotHas(s));
+  const snap = a.snapshot;
+  put(body,
     h("p", { class: "lead", text: a.description }),
+    a.status === "needs" ? h("div", { class: "callout amber" },
+      h("span", { text: missing.length ? `${a.name} needs ${missing.map((s) => typeLabel(s.type).toLowerCase()).join(" and ")} before it can answer.` : `${a.name} needs at least one of its kinds of data before it can answer.` }),
+      h("button", { class: "primary sm", onclick: () => go("agent", a.id, "data") }, "Connect data"),
+      pkg.has_sample && !S.sources.length ? h("button", { class: "secondary sm", disabled: !S.running, onclick: () => addSamples(pkg, body) }, "Try sample data") : null) : null,
+    h("div", { class: "facts" },
+      fact("Data", `${have} of ${slots.length} kinds connected`, missing.length ? "Missing: " + missing.map((s) => typeLabel(s.type)).join(", ") : "Every required kind is connected"),
+      fact("Sources", String(a.sources.length), a.sources.length ? "Last read " + lastRead(a.sources) : "None yet"),
+      fact("Checked", !snap ? "Not yet" : snap.state === "confirmed" ? "Yes" : snap.state === "changed" ? "Data changed" : "Not yet", snap ? snap.text : "Connect its data first."),
+      fact("Self-test", a.selftested ? "Passed" : "Not run", a.selftested ? "Tested on this machine" : "Run it from Setup")),
+    a.examples.length ? h("h2", { text: "Try asking" }) : null,
+    h("div", { class: "ask-list" }, a.examples.map((q) => h("button", { disabled: !a.ready || null, onclick: () => { chatAgent = a.id; pendingQuestion = q; go("chat"); } }, q))));
+}
+
+function fact(k, v, s) { return h("div", { class: "fact" }, h("small", { text: k }), h("b", { text: v }), h("span", { class: "msg", text: s })); }
+
+function agentData(a, pkg, body) {
+  const anyRequired = a.slots.some((s) => s.required);
+  const rows = a.slots.map((s) => slotRow(a, s));
+  const right = h("div", { class: "side-cards" },
+    h("div", { class: "card" }, h("h2", { text: "Before you rely on it" }),
+      h("p", { class: "msg", text: a.snapshot ? a.snapshot.text : "Connect its data first, then look at what it sees." }),
+      h("button", { class: "secondary sm", disabled: !a.ready || null, onclick: () => checkDrawer(a) }, "Check the data")),
+    h("div", { class: "card" }, h("h2", { text: "What it may do" }),
+      perm("ok", "Reads only " + TYPE_TEXT(a.needs).toLowerCase() + ", from the sources on the left"),
+      a.network === "none" ? perm("ok", "Declares no internet use of its own") : perm("ask", "May reach " + a.network.join(", ")),
+      perm("ask", "Large model: " + a.large_model),
+      perm("no", "Never buys, sells, pays or moves money"),
+      pkg.installed && pkg.installed.sha256 ? h("p", { class: "msg", text: `Package SHA-256 ${pkg.installed.sha256.slice(0, 16)}…` }) : null));
+  put(body,
+    h("div", { class: "two" },
+      h("div", {},
+        anyRequired ? null : h("p", { class: "msg", text: `${a.name} needs at least one of these.` }),
+        h("div", { class: "card flush slots" }, rows),
+        pkg.has_sample && !S.sources.length ? h("p", { class: "msg" }, "No data of your own yet? ",
+          h("button", { class: "link", disabled: !S.running, onclick: () => addSamples(pkg, body) }, "Try it with made-up sample data")) : null),
+      right));
+}
+
+function perm(kind, text) {
+  const sym = { ok: "✓", ask: "?", no: "✕" }[kind];
+  return h("div", { class: "perm" }, h("i", { class: kind, "aria-hidden": "true", text: sym }), h("span", { text }));
+}
+
+function slotRow(a, s) {
+  const label = typeLabel(s.type);
+  const srcs = s.sources.map(srcById).filter(Boolean);
+  return h("div", { class: "slot" },
+    h("div", { class: "what" },
+      h("h3", {}, label, " ", s.required === true ? pill("required", "p-idle") : s.required === false ? pill("optional", "p-idle") : null),
+      h("p", { text: s.purpose || (S.types[s.type] || {}).description || "" })),
+    h("div", { class: "srcs" },
+      srcs.length ? srcs.map((c) => {
+        const n = s.counts[c.id] || 0;
+        const others = c.feeds.filter((x) => x !== a.id).length;
+        const bits = [!c.live ? "consent ended" : c.status.result === "never" ? "not read yet" : c.status.result === "broken" ? "failed at its last read" : n ? `${n} ${label.toLowerCase()} · read ${ago(c.status.at)}` : "none in it yet"];
+        if (others) bits.push(`also feeds ${others} other agent${others > 1 ? "s" : ""}`);
+        return h("div", { class: "src" }, h("span", { class: "kind", text: KIND[c.kind] || c.kind }),
+          h("button", { class: "link plain", onclick: () => manageDrawer(c) }, c.label),
+          h("span", { class: "fresh" + (c.live && c.status.result !== "broken" ? "" : " bad"), text: bits.join(" · ") }));
+      }) : h("div", { class: "msg", text: "Not connected." + (s.required ? " Needed before it can answer." : " Answers work without it.") }),
+      Array.isArray(s.binding) ? h("div", { class: "msg", text: "Only the sources you chose." }) : null),
+    h("div", { class: "slot-act" },
+      h("button", { class: "secondary sm", onclick: () => addSourceDrawer({ type: s.type }) }, "+ Add source"),
+      s.offered.length ? h("button", { class: "link", onclick: () => chooseDrawer(a, s) }, "Choose") : null));
+}
+
+function agentSettings(a, pkg, body) {
+  const fields = Object.entries(a.settings.fields || {});
+  if (!fields.length) { body.append(h("div", { class: "card" }, h("p", { class: "msg", text: `${a.name} has no settings. Its package doesn't declare any.` }))); return; }
+  const inputs = {};
+  const out = h("div");
+  const form = h("div", { class: "card form" }, fields.map(([k, f]) => {
+    const id = "set-" + k, v = a.settings.values[k];
+    let el;
+    if (f.type === "choice") el = h("select", { id }, f.options.map((o) => h("option", { value: o, selected: o === v ? true : null, text: String(o) })));
+    else if (f.type === "toggle") el = h("input", { id, type: "checkbox", checked: v ? true : null });
+    else if (f.type === "number") el = h("input", { id, type: "number", step: "any", min: f.min, max: f.max, value: v });
+    else el = h("input", { id, type: "text", value: v ?? "" });
+    inputs[k] = [f, el];
+    return h("div", { class: "field-row" }, h("label", { for: id, text: f.label }), el,
+      h("div", { class: "msg", text: (f.help || "") + (f.type === "number" && "min" in f ? ` (${f.min.toLocaleString("en-IN")}–${f.max.toLocaleString("en-IN")}; default ${f.default.toLocaleString("en-IN")})` : "") }));
+  }), h("div", { class: "row" },
+    h("button", { class: "primary", onclick: async () => {
+      const values = {};
+      for (const [k, [f, el]] of Object.entries(inputs)) values[k] = f.type === "toggle" ? el.checked : f.type === "number" ? Number(el.value) : el.value;
+      try { await api("/api/agents/settings", { id: a.id, values }); await refresh(); toast(`Saved ${a.name}'s settings. The next answers use them.`); }
+      catch (e) { out.replaceChildren(); error(out, e); }
+    } }, "Save"),
+    h("button", { class: "secondary", onclick: async () => {
+      const values = Object.fromEntries(fields.map(([k, f]) => [k, f.default]));
+      try { await api("/api/agents/settings", { id: a.id, values }); await refresh(); toast("Back to the defaults."); } catch (e) { error(out, e); }
+    } }, "Use the defaults")), out);
+  body.append(h("p", { class: "msg", text: "These change how the agent works things out. They stay on this computer." }), form);
+}
+
+async function agentActivity(a, pkg, body) {
+  body.append(h("div", { class: "msg", text: "Loading…" }));
+  const r = await api("/api/audit", { n: 400 });
+  const mine = r.audit.filter((e) => e.agent === a.id || (e.connection && a.sources.includes(e.connection))).reverse().slice(0, 80);
+  const val = (v) => typeof v !== "object" || v === null ? v : Array.isArray(v) ? v.join(", ") : Object.entries(v).map(([k, n]) => `${n} ${k}`).join(", ");
+  const SKIP = ["at", "event", "agent", "connection", "connector", "where", "sees", "expires", "file"];
+  body.replaceChildren(mine.length ? h("div", { class: "card flush" }, h("div", { class: "scroll" }, h("table", { class: "plain activity" },
+    h("tr", {}, h("th", { text: "When" }), h("th", { text: "What" }), h("th", { text: "Detail" })),
+    mine.map((e) => h("tr", {}, h("td", { text: e.at.slice(5, 16).replace("T", " ") }), h("td", { text: e.event.replace(/_/g, " ") }),
+      h("td", { text: Object.entries(e).filter(([k]) => !SKIP.includes(k)).map(([k, v]) => `${k.replace(/_/g, " ")}: ${val(v)}`).join(" · ") }))))))
+    : h("p", { class: "msg", text: "Nothing yet: answers, checks and reads of its sources appear here." }));
+}
+
+function checkDrawer(a) {
+  const body = h("div");
+  openDrawer(`Check what ${a.name} sees`, h("div", {},
+    h("p", { class: "msg", text: "Correct anything that's wrong, leave out anything that isn't yours, then confirm it matches reality. Corrections are kept separately and can each be undone; your files aren't changed." }),
+    body), { wide: true, onClose: refresh });
+  loadCheck(a.id, body);
+}
+
+function chooseDrawer(a, s) {
+  const label = typeLabel(s.type).toLowerCase();
+  const all = h("input", { type: "radio", name: "bind", id: "bind-all", checked: s.binding === "all" ? true : null });
+  const some = h("input", { type: "radio", name: "bind", id: "bind-some", checked: s.binding === "all" ? null : true });
+  const boxes = s.offered.map(srcById).filter(Boolean).map((c) => {
+    const cb = h("input", { type: "checkbox", id: "bind-" + c.id, value: c.id, checked: s.binding === "all" || s.binding.includes(c.id) ? true : null });
+    cb.addEventListener("change", () => { some.checked = true; });
+    return h("label", { class: "switch", for: "bind-" + c.id }, cb, h("span", {}, c.label, h("span", { class: "muted", text: ` · ${KIND[c.kind] || c.kind}` + (c.live ? "" : " · consent ended") })));
+  });
+  const out = h("div");
+  openDrawer(`Where ${a.name} gets ${label}`, h("div", {},
+    h("div", { class: "choice" },
+      h("label", { for: "bind-all", class: "switch" }, all, h("span", {}, h("strong", { text: `Every source with ${label}` }), h("div", { class: "msg", text: "Including any you add later. This is the default." }))),
+      h("label", { for: "bind-some", class: "switch" }, some, h("span", {}, h("strong", { text: "Only the sources I tick" }), h("div", { class: "msg", text: "New sources are added only if you tick this agent when you add them." })))),
+    h("div", { class: "indent" }, boxes),
     h("div", { class: "row" },
-      h("button", { class: "primary", onclick: () => { chatAgent = a.id; go("chat"); } }, `Ask ${a.name}`),
-      pkg.has_sample ? h("button", { class: "secondary", disabled: !S.running, onclick: () => addSamples(pkg, out) }, "Try it with sample data") : null),
-    out,
-    a.selftested ? null : h("div", { class: "warn" }, "This agent hasn't been through the self-test on this machine yet. ",
-      h("button", { class: "link", onclick: () => go("setup", "test") }, "Run the self-test")));
+      h("button", { class: "primary", onclick: async () => {
+        const sources = all.checked ? "all" : boxes.map((l) => l.querySelector("input")).filter((i) => i.checked).map((i) => i.value);
+        try { await api("/api/bindings", { agent: a.id, type: s.type, sources }); closeDrawer(); await refresh(); toast(`${a.name} now gets ${label} from ` + (sources === "all" ? "every source that has them." : `${sources.length} source${sources.length === 1 ? "" : "s"}.`)); }
+        catch (e) { error(out, e); }
+      } }, "Save"), h("button", { class: "secondary", onclick: closeDrawer }, "Cancel")), out));
+}
 
-  box.append(h("h2", { text: "Sources" }),
-    h("p", { class: "msg", text: "Where this agent's data comes from. Each source works like an Account Aggregator consent: what it can see, what it can do, until when, and you can revoke it at any time." }));
-  const mine = S.sources.filter((c) => a.sources.includes(c.id));
-  if (mine.length) for (const c of mine) box.append(sourceCard(c));
-  else box.append(h("p", { class: "msg", text: "No sources yet. Add one below" + (pkg.has_sample ? ", or try the sample data." : ".") }));
-  box.append(h("details", { class: "add-source", open: mine.length ? null : true }, h("summary", { text: "Add a source" }), addSourceForm(a.connectors)));
-
-  box.append(h("h2", { text: "Check the data" }),
-    h("p", { class: "msg", text: "Before you rely on the answers, look at what this agent sees. Correct anything that's wrong, leave out anything that isn't yours, then confirm it matches reality. Corrections are kept separately and can each be undone; your files aren't changed." }));
-  const check = h("div");
-  box.append(check);
-  if (a.ready) loadCheck(a.id, check); else check.append(h("p", { class: "msg", text: "Add a source and read it first." }));
-
-  box.append(h("h2", { text: "What it may do" }), h("dl", { class: "perms" },
-    h("dt", { text: "Reads" }), h("dd", { text: TYPE_TEXT(a.needs) + ", only from sources whose consent is live" }),
-    h("dt", { text: "Large model" }), h("dd", { text: a.large_model }),
-    h("dt", { text: "Acting" }), h("dd", { text: "Never. Requests to buy, sell, pay or move money get: “That is outside the authority you gave me.”" }),
-    h("dt", { text: "Package" }), h("dd", { text: `${pkg.name || a.package} ${pkg.version || ""}` + (pkg.installed && pkg.installed.sha256 ? ` · SHA-256 ${pkg.installed.sha256.slice(0, 16)}…` : "") })));
+// ---- Sources ----
+function renderSources() {
+  const box = fill("sources-body");
+  box.append(h("div", { class: "page-head" },
+    h("div", {}, h("h1", { text: "Sources" }),
+      h("p", { class: "lead", text: "Each source is connected once and can feed several agents. Every one is read-only, and its consent expires." })),
+    h("button", { class: "secondary", disabled: !Object.keys(S.connectors).length || null, onclick: () => addSourceDrawer({}) }, "+ Add a source")));
+  if (!S.sources.length) {
+    box.append(h("div", { class: "card empty-card" }, h("h2", { text: "No sources yet" }),
+      h("p", { class: "msg", text: Object.keys(S.connectors).length ? "Add one here, or from an agent's Data tab, which shows only the sources that agent can use." : "Add an agent package first: it brings the connectors that read your data." })));
+    return;
+  }
+  box.append(h("div", { class: "card flush" }, h("div", { class: "scroll" }, h("table", { class: "plain sources" },
+    h("tr", {}, ["Source", "How", "Brings in", "Feeds", "Last read", "Consent until", ""].map((t) => h("th", { text: t }))),
+    S.sources.map((c) => {
+      const st = c.status || {};
+      return h("tr", { class: c.live ? "" : "ended" },
+        h("td", {}, h("strong", { text: c.label }), connectorLine(c)),
+        h("td", { class: "nowrap" }, h("span", { class: "kind", text: KIND[c.kind] || c.kind })),
+        h("td", { text: TYPE_TEXT(c.provides) }),
+        h("td", {}, h("div", { class: "feeds" }, c.feeds.length ? c.feeds.map((id) => h("button", { class: "feed", onclick: () => go("agent", id, "data") }, agentName(id))) : h("span", { class: "msg", text: "no agent" }))),
+        h("td", { class: "nowrap" }, st.result === "never" ? h("span", { class: "msg", text: "not read yet" }) : h("span", {}, h("span", { class: "badge " + (RESULT_BADGE[st.result] || "warn"), text: st.result }), " ", ago(st.at))),
+        h("td", { class: "nowrap", text: c.live ? c.consent.expires : "ended " + c.consent.expires }),
+        h("td", { class: "nowrap" }, h("button", { class: "secondary sm", onclick: () => manageDrawer(c) }, "Manage")));
+    })))));
 }
 
 const RESULT_BADGE = { ok: "pass", warning: "warn", broken: "fail", never: "warn" };
 
-function sourceCard(c) {
+function connectorLine(c) {        // which connector, when the source's own name doesn't already say
+  const name = (S.connectors[c.connector] || {}).name || c.connector;
+  return c.label.includes(name) ? null : h("div", { class: "msg", text: name });
+}
+
+function manageDrawer(c) {
+  openDrawer(c.label, sourceDetail(c), { wide: false });
+}
+
+function sourceDetail(c) {
   const meta = S.connectors[c.connector] || { name: c.connector, refresh_options: [] };
   const out = h("div");
   const opts = h("div");
   for (const o of meta.refresh_options || []) opts.append(h("label", { for: "opt-" + c.id + o.id, text: o.label }), h("input", { id: "opt-" + c.id + o.id, "data-opt": o.id, type: o.secret ? "password" : "text", autocomplete: "off" }));
-  const st = c.status;
-  return h("div", { class: "card" + (c.live ? "" : " expired") },
-    h("div", { class: "row spread" }, h("h3", { text: c.label }), h("span", { class: "badge " + (RESULT_BADGE[st.result] || "warn"), text: st.result === "never" ? "not read yet" : st.result })),
-    h("div", { class: "meta", text: `${meta.name} · ${c.consent.where}` }),
+  const st = c.status || {};
+  const reopen = async () => { await refresh(); const fresh = srcById(c.id); if (fresh && !$("drawer").hidden) openDrawer(fresh.label, sourceDetail(fresh)); };
+  return h("div", {},
+    h("div", { class: "row tight" }, h("span", { class: "kind", text: KIND[c.kind] || c.kind }), h("span", { class: "msg", text: meta.name }),
+      h("span", { class: "badge " + (RESULT_BADGE[st.result] || "warn"), text: st.result === "never" ? "not read yet" : st.result })),
+    h("p", { class: "msg", text: (st.at ? `Read ${ago(st.at)}: ` : "") + (st.message || "") }),
+    c.feeds.length ? h("p", {}, "Feeds ", ...c.feeds.flatMap((id, i) => [i ? ", " : "", h("button", { class: "link", onclick: () => { closeDrawer(); go("agent", id, "data"); } }, agentName(id))])) : h("p", { class: "msg", text: "No agent uses it at the moment." }),
+    opts,
+    h("div", { class: "row" },
+      c.live ? h("button", { class: "primary", onclick: async () => {
+        const options = {};
+        for (const i of opts.querySelectorAll("input[data-opt]")) if (i.value) options[i.dataset.opt] = i.value;
+        try {
+          const r = await runJob("/api/sources/refresh", { id: c.id, options }, out);
+          for (const i of opts.querySelectorAll("input[data-opt]")) i.value = "";
+          const held = Object.values(r.prepared || {}).flatMap((p) => p.held_back || []);
+          if (held.length) toast(`${held.length} item(s) contained text addressed to an AI. That text was kept away from the models.`);
+          await reopen();
+        } catch (e) { error(out, e); }
+      } }, c.kind === "mcp" ? "Connect and read" : "Read now") : null,
+      c.kind === "folder" ? h("button", { class: "secondary", onclick: () => api("/api/sources/open", { id: c.id }).catch((e) => error(out, e)) }, "Open the folder") : null),
+    out,
+    h("h3", { class: "sec", text: "Your consent" }),
     h("dl", { class: "perms" },
+      h("dt", { text: "Reads" }), h("dd", { text: c.consent.where }),
       h("dt", { text: "Sees" }), h("dd", { text: TYPE_TEXT(c.consent.sees) }),
       h("dt", { text: "Can do" }), h("dd", { text: c.consent.can_do + (c.consent.tools ? ": " + c.consent.tools.join("; ") : "") }),
       c.consent.never ? h("dt", { text: "Never" }) : null, c.consent.never ? h("dd", { text: c.consent.never }) : null,
       h("dt", { text: "Internet" }), h("dd", { text: c.consent.network }),
       h("dt", { text: "Purpose" }), h("dd", { text: c.consent.purpose }),
-      h("dt", { text: "Consent" }), h("dd", { text: c.live ? `Given ${c.consent.granted}, until ${c.consent.expires}` : `Ended ${c.consent.expires}: agents can't use this source until you renew it` }),
-      h("dt", { text: "Last read" }), h("dd", { text: (st.at ? when(st.at) + ": " : "") + st.message + (st.counts && Object.keys(st.counts).length ? " (" + Object.entries(st.counts).filter(([k]) => k !== "identifiers").map(([k, v]) => `${v} ${k}`).join(", ") + ")" : "") })),
-    (st.files || []).some((f) => f.status !== "ok") ? h("details", {}, h("summary", { text: "Files" }),
+      h("dt", { text: "Until" }), h("dd", { text: c.live ? `${c.consent.expires} (given ${c.consent.granted})` : `Ended ${c.consent.expires}: agents can't use it until you renew it` })),
+    (st.files || []).some((f) => f.status !== "ok") ? h("details", {}, h("summary", { text: "Files that weren't read cleanly" }),
       h("table", {}, (st.files || []).map((f) => h("tr", {}, h("td", { text: f.file }), h("td", { text: f.status }), h("td", { text: f.detail }))))) : null,
-    opts,
     h("div", { class: "row" },
-      c.live ? h("button", { class: "primary", onclick: () => refreshSource(c, opts, out) }, c.kind === "mcp" ? "Connect and read" : "Read now") : null,
-      c.kind === "folder" ? h("button", { class: "secondary", onclick: () => api("/api/sources/open", { id: c.id }).catch((e) => error(out, e)) }, "Open the folder") : null,
-      h("button", { class: "secondary", onclick: async () => { try { await api("/api/sources/renew", { id: c.id, days: 90 }); await refresh(); } catch (e) { error(out, e); } } }, c.live ? "Extend 90 days" : "Renew for 90 days"),
-      h("button", { class: "link", onclick: () => confirmText(out, `Revoke ${c.label}? The source, its records and any stored sign-in are deleted. Your own files are not touched.`, async () => {
-        try { await api("/api/sources/revoke", { id: c.id }); await refresh(); } catch (e) { error(out, e); }
-      }, null) }, "Revoke")),
-    out);
+      h("button", { class: "secondary", onclick: async () => { try { await api("/api/sources/renew", { id: c.id, days: 90 }); await reopen(); toast("Consent extended by 90 days."); } catch (e) { error(out, e); } } }, c.live ? "Extend 90 days" : "Renew for 90 days"),
+      h("button", { class: "link danger", onclick: () => confirmText(out, `Revoke ${c.label}? The source, its records and any stored sign-in are deleted. Your own files are not touched.`, async () => {
+        try { await api("/api/sources/revoke", { id: c.id }); closeDrawer(); await refresh(); toast(`Revoked ${c.label}.`); } catch (e) { error(out, e); }
+      }, null) }, "Revoke")));
 }
 
-async function refreshSource(c, opts, out) {
-  const options = {};
-  for (const i of opts.querySelectorAll("input[data-opt]")) if (i.value) options[i.dataset.opt] = i.value;
-  try {
-    const r = await runJob("/api/sources/refresh", { id: c.id, options }, out);
-    for (const i of opts.querySelectorAll("input[data-opt]")) i.value = "";
-    const held = Object.values(r.prepared || {}).flatMap((p) => p.held_back || []);
-    await refresh();
-    if (held.length) $("agent-body").prepend(h("div", { class: "warn", text: `${held.length} item(s) contained text addressed to an AI. That text was kept away from the models.` }));
-  } catch (e) { error(out, e); }
-}
-
-function addSourceForm(connectorIds) {
-  const out = h("div");
-  const consent = h("div");
-  const ids = connectorIds.filter((id) => S.connectors[id]);
-  const sel = h("select", { id: "new-connector" }, h("option", { value: "", text: "Choose a connector…" }),
-    ids.map((id) => { const m = S.connectors[id]; return h("option", { value: id, text: `${m.name} (${m.kind === "mcp" ? "MCP server" : "folder"})` }); }));
-  const fields = h("div");
-  const label = h("input", { type: "text", id: "new-label", placeholder: "A name for this source, such as 'Savings account statements'" });
-  const days = h("select", { id: "new-days" }, S.expiry_days.map((d) => h("option", { value: d, selected: d === 90 ? true : null, text: `${d} days` })));
-  const path = h("input", { type: "text", id: "new-path", placeholder: "D:\\Statements\\Bank" });
+function addSourceDrawer({ type }) {
+  const ids = Object.keys(S.connectors).filter((id) => !type || S.connectors[id].provides.includes(type));
+  const title = type ? `Add a source of ${typeLabel(type).toLowerCase()}` : "Add a source";
+  if (!ids.length) {
+    openDrawer(title, h("p", { class: "msg", text: `None of your packages has a connector that brings in ${typeLabel(type).toLowerCase()} yet. A package that does can add one.` }));
+    return;
+  }
+  let chosen = null;
+  const step2 = h("div", { hidden: true }), step3 = h("div", { hidden: true }), consent = h("div"), out = h("div");
+  const path = h("input", { type: "text", id: "new-path", placeholder: "D:\\Statements" });
   const pattern = h("input", { type: "text", id: "new-pattern" });
+  const label = h("input", { type: "text", id: "new-label" });
+  const days = h("select", { id: "new-days" }, S.expiry_days.map((d) => h("option", { value: d, selected: d === 90 ? true : null, text: `${d} days` })));
+  const feedBoxes = h("div");
+  const add = h("button", { class: "primary", disabled: true }, "Give consent and add");
   const preview = async () => {
-    consent.replaceChildren();
-    const m = S.connectors[sel.value];
-    if (!m) return;
+    if (!chosen) return;
+    const m = S.connectors[chosen];
     try {
-      const t = await api("/api/sources/consent", { connector: sel.value, config: m.kind === "folder" ? { path: path.value, pattern: pattern.value } : {} });
-      consent.replaceChildren(h("div", { class: "consent" },
-        h("h3", { text: "Your consent" }),
-        h("dl", { class: "perms" },
-          h("dt", { text: "Reads" }), h("dd", { text: t.where }),
-          h("dt", { text: "Sees" }), h("dd", { text: TYPE_TEXT(t.sees) }),
-          h("dt", { text: "Can do" }), h("dd", { text: t.can_do + (t.tools ? ": " + t.tools.join("; ") : "") }),
-          t.never ? h("dt", { text: "Never" }) : null, t.never ? h("dd", { text: t.never }) : null,
-          h("dt", { text: "Internet" }), h("dd", { text: t.network }),
-          h("dt", { text: "Purpose" }), h("dd", { text: t.purpose }),
-          h("dt", { text: "Until" }), h("dd", {}, days, h("span", { class: "meta", text: " You can revoke it at any time." })))));
-    } catch (e) { error(consent, e); }
+      const t = await api("/api/sources/consent", { connector: chosen, config: m.kind === "folder" ? { path: path.value, pattern: pattern.value } : {} });
+      consent.replaceChildren(h("dl", { class: "perms" },
+        h("dt", { text: "It sees" }), h("dd", { text: TYPE_TEXT(t.sees) }),
+        h("dt", { text: "From" }), h("dd", { text: t.where }),
+        h("dt", { text: "It can" }), h("dd", { text: t.can_do + (t.tools ? ": " + t.tools.join("; ") : "") }),
+        t.never ? h("dt", { text: "Never" }) : null, t.never ? h("dd", { text: t.never }) : null,
+        h("dt", { text: "Internet" }), h("dd", { text: t.network }),
+        h("dt", { text: "Purpose" }), h("dd", { text: t.purpose }),
+        h("dt", { text: "Revoke" }), h("dd", { text: "Any time: the source and its records are deleted." })));
+    } catch (e) { consent.replaceChildren(); error(consent, e); }
   };
-  const show = () => {
-    const m = S.connectors[sel.value];
-    fields.replaceChildren();
-    if (!m) { consent.replaceChildren(); return; }
-    fields.append(h("p", { class: "meta", text: m.description }));
+  const pick = (id) => {
+    chosen = id;
+    const m = S.connectors[id];
+    for (const el of opts.querySelectorAll(".opt")) el.classList.toggle("sel", el.dataset.id === id);
+    step2.hidden = false; step3.hidden = false; add.disabled = false;
+    label.value = m.name;
+    step2.replaceChildren(h("h3", { class: "step", text: "2 · Where" }));
     if (m.kind === "folder") {
       pattern.value = (m.folder || {}).pattern || "*";
-      fields.append(h("label", { for: "new-path", text: (m.folder || {}).help || "Folder" }),
-        h("div", { class: "row" }, path, h("button", { class: "secondary", onclick: async () => {
+      step2.append(h("label", { for: "new-path", text: (m.folder || {}).help || "Folder" }),
+        h("div", { class: "row tight" }, path, h("button", { class: "secondary sm", onclick: async () => {
           const r = await api("/api/pick-folder", {}); if (r.path) { path.value = r.path; preview(); }
         } }, "Browse…")),
-        h("label", { for: "new-pattern", text: "Which files (only this folder, not its subfolders)" }), pattern);
+        h("details", {}, h("summary", { text: "Which files" }), h("label", { for: "new-pattern", text: "File pattern (only this folder, not its subfolders)" }), pattern));
     } else {
-      fields.append(h("p", { text: `Server: ${m.mcp.url}. When you connect, your browser opens the provider's own login page. This tool never sees your password.` }));
+      step2.append(h("p", { text: `Server: ${m.mcp.url}. When you connect, your browser opens the provider's own login page. This tool never sees your password.` }));
     }
-    fields.append(h("label", { for: "new-label", text: "Name" }), label);
+    step2.append(h("label", { for: "new-label", text: "Name" }), label);
+    const agents = S.agents.filter((a) => a.needs.some((t) => m.provides.includes(t) && t !== "identifiers"));
+    feedBoxes.replaceChildren(h("div", { class: "msg", text: "Feeds" }), ...agents.map((a) =>
+      h("label", { class: "switch", for: "feed-" + a.id }, h("input", { type: "checkbox", id: "feed-" + a.id, value: a.id, checked: true }), a.name)));
     preview();
   };
-  sel.addEventListener("change", show);
+  const opts = h("div", { class: "opts" }, ids.map((id) => {
+    const m = S.connectors[id];
+    const net = m.kind === "mcp" ? m.mcp.hosts.join(", ") : "none";
+    return h("button", { class: "opt", "data-id": id, onclick: () => pick(id) },
+      h("span", { class: "kind", text: KIND[m.kind] || m.kind }),
+      h("span", { class: "grow" }, h("strong", { text: m.name }), h("span", { class: "msg", text: m.description })),
+      h("span", { class: "net", text: "Internet: " + net }));
+  }));
   path.addEventListener("change", preview);
   pattern.addEventListener("change", preview);
-  if (!ids.length) return h("p", { class: "msg", text: "None of your packages has a connector for this agent's data yet." });
-  return h("div", { class: "card" }, h("label", { for: "new-connector", text: "Connector" }), sel, fields, consent,
-    h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
-      const m = S.connectors[sel.value];
-      if (!m) return error(out, new Error("Choose a connector."));
-      try {
-        await api("/api/sources/add", { connector: sel.value, label: label.value, days: Number(days.value),
-          config: m.kind === "folder" ? { path: path.value, pattern: pattern.value } : {} });
+  add.addEventListener("click", async () => {
+    const m = S.connectors[chosen];
+    const feed = [...feedBoxes.querySelectorAll("input:checked")].map((i) => i.value);
+    try {
+      const c = await api("/api/sources/add", { connector: chosen, label: label.value, days: Number(days.value), agents: feed,
+        config: m.kind === "folder" ? { path: path.value, pattern: pattern.value } : {} });
+      if (m.kind === "folder" && !(m.refresh_options || []).length) {
+        const r = await runJob("/api/sources/refresh", { id: c.id, options: {} }, out);
+        closeDrawer(); await refresh();
+        toast(`Added ${c.label}: ${r.message}`);
+      } else {
         await refresh();
-        $("agent-body").prepend(h("div", { class: "why", text: "Source added. Read it now from its card." }));
-      } catch (e) { error(out, e); }
-    } }, "Give consent and add")), out);
+        const fresh = srcById(c.id);
+        openDrawer(fresh.label, sourceDetail(fresh));
+        toast(m.kind === "mcp" ? "Added. Now connect and read it." : "Added. Fill in what it needs, then read it.");
+      }
+    } catch (e) { error(out, e); }
+  });
+  step3.append(h("h3", { class: "step", text: "3 · Your consent" }), h("div", { class: "consent" }, consent,
+    h("div", { class: "row tight" }, h("label", { for: "new-days", text: "Until" }), days, h("span", { class: "msg", text: "You can revoke it at any time." })), feedBoxes));
+  openDrawer(title, h("div", { class: "addsrc" },
+    h("h3", { class: "step", text: "1 · How it arrives" }), opts, step2, step3, out,
+    h("div", { class: "row end" }, h("button", { class: "secondary", onclick: closeDrawer }, "Cancel"), add)), { wide: true });
+  if (ids.length === 1) pick(ids[0]);
 }
 
 // ---- checking an agent's data ---------------------------------------------------------------

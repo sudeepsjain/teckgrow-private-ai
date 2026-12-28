@@ -17,6 +17,7 @@
   <nav class="side" id="side" aria-label="Sections">
     <button data-view="chat">Chat</button>
     <button data-view="agents">Agents <span class="count" id="n-agents"></span></button>
+    <button data-view="sources">Sources <span class="count" id="n-sources"></span></button>
     <button data-view="routines">Routines <span class="count" id="n-routines"></span></button>
     <button data-view="activity">Activity</button>
     <button data-view="setup">Setup</button>
@@ -61,14 +62,16 @@
       <div id="composer" class="composer"></div>
     </section>
 
-    <section id="v-agents" class="view panel" hidden>
-      <h1>Agents</h1>
-      <p class="lead">Each agent answers questions from the data you connect to it. Agents come as packages: download one, add it here, then give it a source or try its sample data.</p>
+    <section id="v-agents" class="view wide" hidden>
       <div id="agents-body"></div>
     </section>
 
-    <section id="v-agent" class="view panel" hidden>
+    <section id="v-agent" class="view wide" hidden>
       <div id="agent-body"></div>
+    </section>
+
+    <section id="v-sources" class="view wide" hidden>
+      <div id="sources-body"></div>
     </section>
 
     <section id="v-routines" class="view panel" hidden>
@@ -89,6 +92,12 @@
   <span id="home"></span>
   <span>Runs on this computer. Answers are information, not advice.</span>
 </footer>
+<div id="scrim" class="scrim" hidden></div>
+<aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+  <div class="drawer-head"><h2 id="drawer-title"></h2><button class="x" id="drawer-x" aria-label="Close">×</button></div>
+  <div id="drawer-body" class="drawer-body"></div>
+</aside>
+<div id="toasts" class="toasts" aria-live="polite"></div>
 <script src="/static/app.js"></script>
 </body>
 </html>
