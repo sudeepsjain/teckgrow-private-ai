@@ -2,7 +2,7 @@
 and your routines. A scheduler thread runs routines while this server is up.
 
 Opening the page needs a one-time token in the URL, which the server swaps for a
-same-site cookie. Every API call must carry that cookie and a Host header naming this
+same-site cookie (after that the plain address works in that browser until the server stops). Every API call must carry that cookie and a Host header naming this
 machine, so other websites open in your browser can't reach the tool.
 """
 from __future__ import annotations
@@ -295,10 +295,12 @@ class Handler(BaseHTTPRequestHandler):
             if t and secrets.compare_digest(t, TOKEN):
                 return self._send(303, b"", "text/plain", {
                     "Location": "/app", "Set-Cookie": f"tg={TOKEN}; HttpOnly; SameSite=Strict; Path=/"})
-            return self._send(403, b"Open the page from the link the tool printed.", "text/plain")
+            if self._authed():                      # opened before in this browser, while this run is up
+                return self._send(303, b"", "text/plain", {"Location": "/app"})
+            return self._send(403, (STATIC / "locked.html").read_bytes(), "text/html; charset=utf-8")
         if u.path == "/app":
             if not self._authed():
-                return self._send(403, b"Open the page from the link the tool printed.", "text/plain")
+                return self._send(403, (STATIC / "locked.html").read_bytes(), "text/html; charset=utf-8")
             return self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
         if u.path.startswith("/static/"):
             f = (STATIC / u.path[len("/static/"):]).resolve()

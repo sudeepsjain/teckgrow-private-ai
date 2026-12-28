@@ -313,10 +313,14 @@ def test_ui_requires_token_and_local_host(home):
         return r.status, r.getheader("Set-Cookie"), r.read()
 
     assert req("GET", "/api/state")[0] == 403
-    assert req("GET", "/?t=wrong")[0] == 403
+    st, _, body = req("GET", "/?t=wrong")
+    assert st == 403 and b"Start menu" in body                     # a page that says where the link is
+    assert req("GET", "/app")[0] == 403
     st, cookie, _ = req("GET", f"/?t={server.TOKEN}")
     assert st == 303 and cookie.startswith("tg=")
     tok = cookie.split(";")[0]
+    assert req("GET", "/", {"Cookie": tok})[0] == 303              # the plain address works once opened
+    assert req("GET", "/", {"Cookie": "tg=old-run"})[0] == 403
     assert req("GET", "/api/state", {"Cookie": tok})[0] == 200
     assert req("GET", "/api/state", {"Cookie": tok, "Host": "evil.example"})[0] == 403   # DNS rebinding
     assert req("POST", "/api/stop")[0] == 403
