@@ -733,7 +733,7 @@ function agentCard(a) {
   return h("article", { class: "card acard", tabindex: "0", "aria-label": `${a.name}: ${STATUS[a.status][0]}`, onclick: open,
     onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) open(); } },
     h("div", { class: "ahead" }, agentIcon(a),
-      h("div", { class: "grow" }, h("h3", { text: a.name }), h("div", { class: "by one-line", title: `${a.package_name || a.package} ${a.package_version || ""}`, text: `By ${a.author || "an unknown author"} · version ${a.package_version || "?"}` })),
+      h("div", { class: "grow" }, h("h3", { text: a.name }), h("div", { class: "by one-line", title: `${a.package_name || a.package} ${a.package_version || ""}`, text: `By ${a.author || "an unknown author"} · v${a.package_version || "?"}` })),
       statusPill(a)),
     h("p", { class: "desc", text: a.description }),
     h("div", { class: "chips" }, a.slots.map((s) => {
@@ -946,6 +946,14 @@ async function setSample(a, s, on, where) {
   } catch (e) { error(where, e); }
 }
 
+// "5 holdings", "1 loan", "8 SIP purchases", "your profile and goals"
+function count(n, label) {
+  let t = /^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1);
+  if (n === 1 && t.includes(" and ")) return t;
+  if (n === 1 && t.endsWith("s")) t = t.slice(0, -1);
+  return `${n} ${t}`;
+}
+
 function slotRow(a, s, v) {
   const label = typeLabel(s.type);
   const srcs = s.sources.map(srcById).filter(Boolean);
@@ -959,7 +967,7 @@ function slotRow(a, s, v) {
       srcs.length ? srcs.map((c) => {
         const n = s.counts[c.id] || 0;
         const others = c.feeds.filter((x) => x !== a.id).length;
-        const bits = [!c.live ? "consent ended" : c.status.result === "never" ? "not read yet" : c.status.result === "broken" ? "failed at its last read" : n ? `${n} ${label.toLowerCase()} · read ${ago(c.status.at)}` : "none in it yet"];
+        const bits = [!c.live ? "consent ended" : c.status.result === "never" ? "not read yet" : c.status.result === "broken" ? "failed at its last read" : n ? `${count(n, label)} · read ${ago(c.status.at)}` : "none in it yet"];
         if (others) bits.push(`also feeds ${others} other agent${others > 1 ? "s" : ""}`);
         return h("div", { class: "src" }, h("span", { class: "kind", text: HOW(c) }),
           h("button", { class: "link plain", onclick: () => manageDrawer(c) }, c.label),
