@@ -1324,7 +1324,10 @@ function snapshotSection(agentId, sec, again) {
       const tr = h("tr", { class: (r.excluded ? "excluded" : "") + (r.corrected.length ? " corrected" : "") });
       for (const [key, , kind] of sec.columns) {
         const fixed = r.corrected.includes(key);
-        tr.append(h("td", fixed ? { class: "fixed", title: "You corrected this", text: cellText(r.cells[key], kind) + " ✎" } : { text: cellText(r.cells[key], kind) }));
+        const v = r.cells[key];
+        // amounts, numbers and dates stay on one line; names and narrations wrap
+        const nw = kind === "money" || typeof v === "number" || /^\d{4}-\d{2}-\d{2}/.test(String(v ?? "")) ? "nw" : "";
+        tr.append(h("td", fixed ? { class: ("fixed " + nw).trim(), title: "You corrected this", text: cellText(v, kind) + " ✎" } : { class: nw || null, text: cellText(v, kind) }));
       }
       const act = h("td", { class: "fix" });
       if (r.excluded || r.corrected.length) {

@@ -110,8 +110,8 @@ table.snap tr.excluded td.fix { text-decoration: none; }
 table.snap td.fix { white-space: nowrap; }
 table.snap td.fix button + button, table.snap td.fix span + button { margin-left: 12px; }
 table.snap td.fixed { font-weight: 600; background: #fff7e0; }
-table.snap td { white-space: nowrap; }
-table.snap td:first-child { white-space: normal; min-width: 16em; }   /* long fund names wrap; numbers and dates don't */
+table.snap td.nw { white-space: nowrap; }                              /* amounts, numbers and dates */
+table.snap td:first-child:not(.nw) { min-width: 12em; }                 /* long fund names wrap, but not to a sliver */
 .snap-wrap { max-height: 520px; overflow-y: auto; }
 mark { background: #fff1c2; padding: 0 2px; border-radius: 3px; }
 
