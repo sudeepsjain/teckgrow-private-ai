@@ -75,6 +75,8 @@ def validate(m: dict) -> list[str]:
         if c.get("kind") not in KINDS:
             errs.append(f"{where}: kind must be one of {KINDS}")
         errs += [f"{where}: bad record type {t!r}" for t in c.get("provides", []) if not _type_ok(t, m)]
+        if "email" in c:
+            errs += _check_email(c["email"], c.get("kind"), where)
         if c.get("kind") == "mcp":
             mcp = c.get("mcp") or {}
             url = mcp.get("url", "")
@@ -114,6 +116,31 @@ def validate(m: dict) -> list[str]:
     for r in m.get("requires", []):
         if not re.match(r"^[A-Za-z0-9_.\-]+(\[[A-Za-z0-9_,\-]+\])?([<>=!~]=?[\w.*]+)?(,[<>=!~]=?[\w.*]+)*$", r):
             errs.append(f"unusual requirement: {r!r}")
+    return errs
+
+
+def _check_email(e, kind, where: str) -> list[str]:
+    """A file connector's "email" block: it can also arrive by Gmail, and these are the suggested
+    senders, subject, attachment pattern and how many of the newest emails to read."""
+    from . import gmail
+    if kind != "folder":
+        return [f"{where}: only a connector that reads files can arrive by email"]
+    if not isinstance(e, dict):
+        return [f"{where}: email must be an object"]
+    errs = []
+    senders = e.get("senders", [])
+    if not isinstance(senders, list) or any(not isinstance(s, str) or not (gmail.ADDR_RE.match(s.lower()) or gmail.DOMAIN_RE.match(s.lower()))
+                                            for s in senders):
+        errs.append(f"{where}: email.senders must list email addresses or domains")
+    for k in ("subject", "attachments", "help"):
+        if k in e and not isinstance(e[k], str):
+            errs.append(f"{where}: email.{k} must be text")
+    if any(x in str(e.get("attachments", "")) for x in ("/", "\\", "..")):
+        errs.append(f"{where}: email.attachments is a file pattern such as *.pdf, without folders")
+    if "newest" in e and not (isinstance(e["newest"], int) and 1 <= e["newest"] <= gmail.MAX_MESSAGES):
+        errs.append(f"{where}: email.newest must be 1 to {gmail.MAX_MESSAGES}")
+    if "days" in e and not (isinstance(e["days"], int) and 1 <= e["days"] <= gmail.MAX_DAYS):
+        errs.append(f"{where}: email.days must be 1 to {gmail.MAX_DAYS}")
     return errs
 
 

@@ -1,7 +1,8 @@
 """Your sources, and the consent behind each one.
 
-A connection is one source you've added: a connector plus where it reads from (a folder you
-chose, or an MCP server). Like an Account Aggregator consent, each states:
+A connection is one source you've added: a connector (the parser) plus the way its data arrives
+(its transport): a folder you chose, emails in your Gmail that match a search you approved, or
+an MCP server. Folder and Gmail sources hand files to the same parser. Like an Account Aggregator consent, each states:
 
     sees      the record types it brings in, from that one place
     can_do    "read" - nothing in this version can act on your behalf
@@ -16,11 +17,12 @@ from __future__ import annotations
 import json
 import secrets
 import shutil
+import tempfile
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import agent_config, audit, datatypes, mcp_link, packages, paths, records
+from . import agent_config, audit, datatypes, gmail, mcp_link, packages, paths, records
 
 EXPIRY_DAYS = (30, 90, 365)
 MAX_FILES = 500
@@ -70,17 +72,43 @@ def live() -> list[dict]:
     return [c for c in all_connections() if consent_live(c)]
 
 
-def describe(meta: dict, config: dict) -> str:
-    if meta["kind"] == "folder":
+def transport(c: dict) -> str:
+    """How a source's data arrives: folder, gmail or mcp (0.4 sources have only a kind)."""
+    return c.get("transport") or ("mcp" if c.get("kind") == "mcp" else "folder")
+
+
+def transports(meta: dict) -> list[str]:
+    """The ways a connector's data can arrive. A file parser reads a folder, and Gmail too if its
+    manifest has an "email" block (which also suggests the senders to search for)."""
+    if meta["kind"] == "mcp":
+        return ["mcp"]
+    return ["folder", "gmail"] if isinstance(meta.get("email"), dict) else ["folder"]
+
+
+def _attachments(meta: dict) -> str:
+    return (meta.get("email") or {}).get("attachments") or meta.get("folder", {}).get("pattern") or "*"
+
+
+def describe(meta: dict, config: dict, how: str = "") -> str:
+    how = how or ("mcp" if meta["kind"] == "mcp" else "folder")
+    if how == "gmail":
+        return gmail.describe(config)
+    if how == "folder":
         return f"files matching {config.get('pattern', '*')} in {config['path']} (not its subfolders)"
     return f"the MCP server at {meta['mcp']['url']}"
 
 
-def consent_text(meta: dict, config: dict) -> dict:
+def consent_text(meta: dict, config: dict, how: str = "") -> dict:
     """What the consent screen shows, generated from the manifest, so it can't say less than the code does."""
-    out = {"sees": meta["provides"], "where": describe(meta, config), "can_do": "Read only",
-           "network": "None" if meta["kind"] == "folder" else ", ".join(meta["mcp"]["hosts"]),
+    how = how or ("mcp" if meta["kind"] == "mcp" else "folder")
+    out = {"sees": meta["provides"], "where": describe(meta, config, how), "can_do": "Read only",
+           "network": {"folder": "None", "gmail": ", ".join(gmail.HOSTS)}.get(how) or ", ".join(meta["mcp"]["hosts"]),
            "purpose": meta.get("purpose", f"Let your agents answer questions using your {meta['name'].lower()}.")}
+    if how == "gmail":
+        out["never"] = "Send, delete, label or change mail; open emails outside this search or from other senders"
+        out["note"] = ("Google's permission (gmail.readonly) would let this tool read any of your mail; Google has "
+                       "none narrower that can read attachments. This tool itself runs only the search above and "
+                       "checks each email's sender before downloading anything.")
     if meta["kind"] == "mcp":
         def arg(k, v):
             return f"{k}: any" if v == "*" else f"{k}: " + " | ".join(map(str, v))
@@ -90,16 +118,17 @@ def consent_text(meta: dict, config: dict) -> dict:
     return out
 
 
-def add(connector_id: str, config: dict, label: str = "", expires_days: int = 90, purpose: str = "",
-        agents: list[str] | None = None) -> dict:
-    """Add a source. `agents`: which agents it feeds (None: every agent that needs its data)."""
-    meta = packages.connectors().get(connector_id)
-    if not meta:
-        raise ConnectionError_(f"connector {connector_id} isn't installed")
-    if expires_days not in EXPIRY_DAYS:
-        raise ConnectionError_(f"consent can last {', '.join(map(str, EXPIRY_DAYS))} days")
+def clean_config(meta: dict, config: dict, how: str) -> dict:
+    """Check where a source reads from, as the person typed it."""
+    if how not in transports(meta):
+        raise ConnectionError_(f"{meta['name']} can't arrive by {how}.")
     config = dict(config or {})
-    if meta["kind"] == "folder":
+    if how == "gmail":
+        try:
+            return gmail.clean_config(config, meta.get("email") or {}, _attachments(meta))
+        except gmail.GmailError as e:
+            raise ConnectionError_(str(e)) from None
+    if how == "folder":
         folder = Path(config.get("path") or "").expanduser()
         if not folder.is_absolute() or not folder.is_dir():
             raise ConnectionError_("Choose an existing folder (a full path, such as D:\\Statements).")
@@ -109,11 +138,27 @@ def add(connector_id: str, config: dict, label: str = "", expires_days: int = 90
             raise ConnectionError_("The file pattern can't contain a folder, such as *.csv or statement*.pdf.")
     else:
         config = {"url": meta["mcp"]["url"]}           # fixed by the manifest; not editable
+    return config
+
+
+def add(connector_id: str, config: dict, label: str = "", expires_days: int = 90, purpose: str = "",
+        agents: list[str] | None = None, how: str = "") -> dict:
+    """Add a source. `how`: folder, gmail or mcp (default: the connector's own kind).
+    `agents`: which agents it feeds (None: every agent that needs its data)."""
+    meta = packages.connectors().get(connector_id)
+    if not meta:
+        raise ConnectionError_(f"connector {connector_id} isn't installed")
+    if expires_days not in EXPIRY_DAYS:
+        raise ConnectionError_(f"consent can last {', '.join(map(str, EXPIRY_DAYS))} days")
+    how = how or transports(meta)[0]
+    if how == "gmail" and not gmail.status()["connected"]:
+        raise ConnectionError_("Connect Gmail in Setup first.")
+    config = clean_config(meta, config, how)
     today = date.today()
-    text = consent_text(meta, config)
+    text = consent_text(meta, config, how)
     conn = {
         "id": "c-" + secrets.token_hex(4), "connector": connector_id, "package": meta["package"],
-        "label": (label or meta["name"]).strip()[:60], "kind": meta["kind"], "config": config,
+        "label": (label or meta["name"]).strip()[:60], "kind": meta["kind"], "transport": how, "config": config,
         "consent": {**text, "purpose": purpose or text["purpose"], "granted": today.isoformat(),
                     "expires": (today + timedelta(days=expires_days)).isoformat()},
         "status": {"result": "never", "message": "Not read yet."},
@@ -146,35 +191,52 @@ def revoke(conn_id: str, reason: str = "you revoked it") -> None:
     if c["kind"] == "mcp" and meta and not any(x["connector"] == c["connector"] for x in all_connections()
                                                if x["id"] != conn_id):
         mcp_link.forget_login(meta)
+    if transport(c) == "gmail" and not any(transport(x) == "gmail" for x in all_connections() if x["id"] != conn_id):
+        gmail.disconnect(reason="your last Gmail source was revoked")      # nothing uses the sign-in now
     _save_all([x for x in all_connections() if x["id"] != conn_id])
     agent_config.on_revoke(conn_id)
     audit.log("consent_revoked", connection=conn_id, label=c["label"], records_deleted=had, reason=reason)
 
 
 # ---- reading -----------------------------------------------------------------------------
-def read_folder(module, folder: Path, pattern: str, options: dict) -> tuple[dict, list[dict]]:
-    """Run a folder connector over the matching files. Returns (records, per-file report)."""
+def read_files(module, files: list[tuple[Path, str]], options: dict) -> tuple[dict, list[dict]]:
+    """Run a connector's parser over files, whichever way they arrived. `files`: (path, what to
+    call it in the report). Returns (records, per-file report)."""
     out: dict[str, list] = {}
     report = []
-    files = sorted(p for p in folder.glob(pattern) if p.is_file())[:MAX_FILES]
-    for path in files:
+    for path, name in files:
         try:
             mine = module.detect(path)
         except Exception:
             mine = False
         if not mine:
-            report.append({"file": path.name, "status": "ignored", "detail": "not this source's format"})
+            report.append({"file": name, "status": "ignored", "detail": "not this source's format"})
             continue
         try:
             got = module.parse(path, options)
         except Exception as e:
-            report.append({"file": path.name, "status": "failed", "detail": str(e)[:300]})
+            report.append({"file": name, "status": "failed", "detail": str(e)[:300]})
             continue
         for k, v in got.items():
             out.setdefault(k, []).extend(v if isinstance(v, list) else [v])
-        report.append({"file": path.name, "status": "ok",
+        report.append({"file": name, "status": "ok",
                        "detail": ", ".join(f"{len(v)} {k}" for k, v in got.items() if k != "identifiers")})
     return out, report
+
+
+def read_folder(module, folder: Path, pattern: str, options: dict) -> tuple[dict, list[dict]]:
+    """Run a folder connector over the matching files. Returns (records, per-file report)."""
+    files = sorted(p for p in folder.glob(pattern) if p.is_file())[:MAX_FILES]
+    return read_files(module, [(p, p.name) for p in files], options)
+
+
+def read_gmail(module, c: dict, options: dict, report) -> tuple[dict, list[dict]]:
+    """Download the approved attachments to a private temporary folder, parse them, delete them."""
+    (paths.HOME / "tmp").mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="gmail-", dir=paths.HOME / "tmp") as tmp:
+        files, rows = gmail.fetch_files(c["config"], Path(tmp), c["id"], report)
+        recs, parsed = read_files(module, files, options)
+    return recs, rows + parsed
 
 
 def _health(report: list[dict], recs: dict) -> tuple[str, str]:
@@ -203,19 +265,25 @@ def refresh(conn_id: str, options: dict | None = None, report=lambda m, f=None: 
     t0 = time.perf_counter()
     files, calls = [], []
     try:
-        if c["kind"] == "folder":
+        if transport(c) == "folder":
             report(f"Reading {c['label']}…", None)
             folder = Path(c["config"]["path"])
             if not folder.is_dir():
                 raise ConnectionError_(f"The folder {folder} no longer exists.")
             recs, files = read_folder(module, folder, c["config"]["pattern"], options or {})
             result, message = _health(files, recs)
+        elif transport(c) == "gmail":
+            report(f"Reading {c['label']} from Gmail…", None)
+            recs, files = read_gmail(module, c, options or {}, report)
+            result, message = _health(files, recs)
+            message = message.replace("file(s)", "attachment(s)").replace("No files in this source's format were found.",
+                                                                          "No attachments in this source's format were found.")
         else:
             report(f"Connecting to {c['label']}…", None)
             recs, calls = mcp_link.fetch(meta, module, c, report, server=mcp_server)
             n = sum(len(v) for k, v in recs.items() if k != "identifiers")
             result, message = ("ok", f"{n} records fetched.") if n else ("warning", "The server returned no records.")
-    except (mcp_link.NotAllowed, mcp_link.MCPFailure, ConnectionError_) as e:
+    except (mcp_link.NotAllowed, mcp_link.MCPFailure, ConnectionError_, gmail.GmailError) as e:
         result, message, recs = "broken", str(e), None
     except Exception as e:                      # keep the old records; say what went wrong
         result, message, recs = "broken", f"{type(e).__name__}: {e}"[:300], None

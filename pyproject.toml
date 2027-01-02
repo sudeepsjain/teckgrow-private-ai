@@ -1,6 +1,6 @@
 [project]
 name = "teckgrow-private-ai"
-version = "0.4.0"
+version = "0.5.0.dev1"
 description = "Private agents that run a small language model on your own Windows PC, with a large model on call only for masked, leak-checked requests."
 readme = "README.md"
 license = "MIT"

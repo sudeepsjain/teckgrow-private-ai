@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .. import (__version__, agent_config, audit, chat, connections, corrections, datatypes, hardware, llm, mcp_link,
+from .. import (__version__, agent_config, audit, chat, connections, corrections, datatypes, gmail, hardware, llm, mcp_link,
                packages, paths, pipeline, plan, providers, routines, runtime, selftest, slm, snapshot)
 from ..artifacts import MODELS, RUNTIMES
 
@@ -177,6 +177,21 @@ def pick_folder() -> str:
     return r.stdout.strip()
 
 
+def do_gmail_connect(report):
+    report("Opening Google's sign-in page…")
+    return gmail.connect(report)
+
+
+def do_gmail_disconnect() -> list[str]:
+    """Revoke every Gmail source (deleting its records), then end the sign-in."""
+    gone = [c["id"] for c in connections.all_connections() if connections.transport(c) == "gmail"]
+    for cid in gone:
+        connections.revoke(cid, reason="you disconnected Gmail")
+    if gmail.status()["connected"]:
+        gmail.disconnect()
+    return gone
+
+
 def _agent_state(aid: str, m: dict, conns: list[dict], live: list[dict], conn_meta: dict, st: dict) -> dict:
     """One agent as the screens show it: status, each kind of data it needs and where that comes from."""
     a = packages.load_agent(aid)
@@ -215,11 +230,14 @@ def state() -> dict:
         c["live"] = connections.consent_live(c)
     live = [c for c in conns if c["live"]]
     conn_meta = packages.connectors()
+    for cm in conn_meta.values():
+        cm["transports"] = connections.transports(cm)
     st = selftest.last() or {}
     agents = [_agent_state(aid, m, conns, live, conn_meta, st) for aid, m in packages.agents_meta().items()]
     for c in conns:
         c["feeds"] = [a["id"] for a in agents if c["id"] in a["sources"]]
         c["provides"] = [t for t in (conn_meta.get(c["connector"]) or {}).get("provides", []) if t != "identifiers"]
+        c["transport"] = connections.transport(c)
     pkgs = [{"id": pid, "name": m["name"], "version": m["version"], "author": m.get("author"),
              "description": m["description"], "agents": [a["id"] for a in m.get("agents", [])],
              "connectors": m.get("connectors", []), "permissions": m.get("permissions", {}),
@@ -246,6 +264,7 @@ def state() -> dict:
         "routines": rts,
         "scheduler": SCHED,
         "expiry_days": list(connections.EXPIRY_DAYS),
+        "gmail": gmail.status(),
         "large_model": {**cfg["large_model"], "provider_name": providers.get(cfg["large_model"]["provider"]).name},
         "agents_page": AGENTS_PAGE,
     }
@@ -394,13 +413,15 @@ class Handler(BaseHTTPRequestHandler):
                 meta = packages.connectors().get(body.get("connector", ""))
                 if not meta:
                     return self._json({"error": "Choose a connector."}, 400)
-                cfg = body.get("config") or {}
+                cfg, how = body.get("config") or {}, body.get("how") or ""
+                if how == "gmail":
+                    return self._json(connections.consent_text(meta, connections.clean_config(meta, cfg, how), how))
                 cfg.setdefault("pattern", meta.get("folder", {}).get("pattern", "*"))
-                return self._json(connections.consent_text(meta, {**cfg, "path": cfg.get("path") or "(choose a folder)"}))
+                return self._json(connections.consent_text(meta, {**cfg, "path": cfg.get("path") or "(choose a folder)"}, how))
             if p == "/api/sources/add":
                 feed = body.get("agents")
                 c = connections.add(body.get("connector", ""), body.get("config") or {}, label=body.get("label", ""),
-                                    expires_days=int(body.get("days") or 90),
+                                    expires_days=int(body.get("days") or 90), how=str(body.get("how") or ""),
                                     agents=[str(x) for x in feed] if isinstance(feed, list) else None)
                 return self._json(c)
             if p == "/api/bindings":
@@ -431,7 +452,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"revoked": aid})
             if p == "/api/sources/open":
                 c = connections.get(aid)
-                if c["kind"] == "folder" and sys.platform == "win32" and Path(c["config"]["path"]).is_dir():
+                if connections.transport(c) == "folder" and sys.platform == "win32" and Path(c["config"]["path"]).is_dir():
                     os.startfile(c["config"]["path"])          # opens File Explorer on that folder
                 return self._json({"ok": True})
             if p == "/api/snapshot":
@@ -449,6 +470,12 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/correct/undo":
                 corrections.undo(body.get("record", ""))
                 return self._json({"ok": True})
+            if p == "/api/gmail/client":
+                return self._json(gmail.set_client(body.get("file")))
+            if p == "/api/gmail/connect":
+                return self._json({"job": job(do_gmail_connect, exclusive=False)})
+            if p == "/api/gmail/disconnect":
+                return self._json({"revoked": do_gmail_disconnect()})
             if p == "/api/pick-folder":
                 return self._json({"path": pick_folder()})
             if p == "/api/audit":
@@ -498,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "Choose a provider."}, 400)
                 return self._json({"job": job(do_provider_test, pid, str(body.get("model") or ""), exclusive=False)})
         except (packages.PackageError, connections.ConnectionError_, mcp_link.NotAllowed, routines.RoutineError,
-                FileNotFoundError, RuntimeError, ValueError) as e:
+                gmail.GmailError, FileNotFoundError, RuntimeError, ValueError) as e:
             return self._json({"error": str(e)}, 400)
         return self._json({"error": "not found"}, 404)
 

@@ -159,6 +159,34 @@ The Kite connector uses Zerodha's official MCP server (`https://mcp.kite.trade/m
 Connecting your real Zerodha account is your decision. The tests use a fake server with made-up
 holdings.
 
+### Statements that arrive by email: Gmail (0.5, in development)
+
+A connector that reads files can also take them from Gmail, if its package says so (the CAS
+connector does). The same parser reads the attachment as it would a file in a folder.
+
+- **Your own Google OAuth client.** In Google Cloud Console you create a project of your own,
+  enable the Gmail API and make an OAuth client of type *Desktop app*, then choose its JSON file
+  in Setup. No one else's app sits between you and Google. While your app is in *Testing*, Google
+  ends the sign-in after 7 days; publishing it for your own use stops that, and Google then shows
+  an "unverified app" warning because only you use it.
+- **Sign-in on Google's page.** OAuth with PKCE, redirected back to 127.0.0.1 on this PC. This
+  tool never sees your Google password. The client and the sign-in are stored encrypted with the
+  DPAPI-protected store key.
+- **What Google allows, and what this tool does.** The permission is `gmail.readonly`. Google has
+  nothing narrower that can read attachments, so Google would let this tool read any of your
+  mail. The tool itself runs only the search you approved for each source (senders, an optional
+  subject, the newest few emails within so many days), checks each email's sender against your
+  list before downloading anything, and downloads only attachments matching the connector's
+  pattern. The emails' text isn't read or kept. Downloaded files are deleted once parsed.
+- **Read-only, enforced in code.** Every request goes through an allow-list: the sign-in calls and
+  four Gmail GETs (profile, search, one email's headers, one attachment). Sending, deleting,
+  labelling, drafts and settings are refused before anything is sent.
+- **Revoke.** Revoking a Gmail source deletes its records; revoking the last one, or *Disconnect
+  Gmail*, also asks Google to end the sign-in and deletes it here.
+
+Claude Code and Codex never see your mail. The tests use a fake Google with made-up mail,
+including a look-alike sender that must never be opened.
+
 ## What protects your data
 
 - The model server listens on 127.0.0.1 only. llama-server requires a random API key.
@@ -197,7 +225,7 @@ Masking, the leak check, restoring names and the number check happen in this too
 the same way for every provider. The leak check runs a second time on the saved request just
 before it goes out.
 
-**This tool reads your files (and, later, email) itself. Claude Code and Codex never do.** Both can
+**This tool reads your files and email itself. Claude Code and Codex never do.** Both can
 normally read files and run commands, so each is started for one answer with those abilities off:
 
 - **Claude Code:** `-p --max-turns 1`, `--tools ""` (no built-in tools), `--disallowedTools mcp__*`,
@@ -215,7 +243,7 @@ normally read files and run commands, so each is started for one answer with tho
   search the web, it's stopped at once, its answer is thrown away, and the Activity log records
   `provider_tool_blocked`.
 
-## Limits of 0.2
+## Limits
 
 - **Package code isn't sandboxed.** The core enforces what an agent receives and which MCP calls
   a connector can make. But a package's own Python could still read other files or use the
@@ -227,7 +255,8 @@ normally read files and run commands, so each is started for one answer with tho
   amount, a half). A figure that needs several steps is highlighted as unchecked even when it's
   right, so the check errs towards caution.
 - Each agent lets you correct only the fields its author listed as correctable.
-- Email connectors (for example, CAS statements arriving in Gmail) are planned.
+- Gmail is the only email service. The CAS connector still reads only the sample statement's
+  layout, so a real CAS arriving by email needs a parser for the real layout (planned).
 - Codex support is built from Codex's documentation and tested against a stand-in program; it
   hasn't been run against a real Codex install yet. Claude Code was tested live.
 - Claude Code still loads your plugins' names (their hooks, skills, commands and MCP servers are

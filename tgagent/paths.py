@@ -14,7 +14,8 @@ Everything stays under one folder in the user's profile (override with TGAGENT_H
       data/chat.enc      the chat, including routine results, encrypted
       data/routines.enc  your routines, encrypted
       audit.jsonl        every consent, fetch, revocation, routing decision and send
-      oauth/             sign-in tokens for MCP servers, encrypted
+      oauth/             sign-ins for MCP servers, and your Google OAuth client and Gmail sign-in, encrypted
+      tmp/               Gmail attachments while they're parsed (deleted straight after)
       keys/              the store key, protected with Windows DPAPI
       selftest.json      the last self-test on this machine
 """

@@ -1,7 +1,8 @@
 # TeckGrow Private AI v0.4: agents you can configure, and an agent signature others can build to
 
-Status: Phase 1 built on 28 Dec 2026 as tool v0.4.0 with finance-india 0.4.0 (see "Phase 1: what was
-built" below). Phases 2–4 not started. Mockup: [mockup.html](mockup.html) (open it in a browser).
+Status: Phase 1 built on 28 Dec 2026 as tool v0.4.0 with finance-india 0.4.0, and published (see
+"Phase 1: what was built" below). Phase 2 started on 2 Jan 2027 with Gmail (see "Phase 2: progress").
+Phases 3–4 not started. Mockup: [mockup.html](mockup.html) (open it in a browser).
 
 ## Goal
 
@@ -172,8 +173,8 @@ Checks run: 55 tool tests (11 new for v0.4, plus a Playwright click-through of A
 → Settings → Sources) and 38 agents-repo tests pass; the full self-test passed 24 of 24 with the real
 small model on the GPU. Routing code didn't change, so the NPU routing check wasn't repeated.
 
-Not done yet from 1.7: the try-it article's screen tour on teckgrow.com, and publishing (pushing the
-tool, a finance-india 0.4.0 release on GitHub, updating the installed copy). Each waits for a yes.
+Done from 1.7 on 28 Dec 2026: the try-it article's screen tour on teckgrow.com, the tool pushed, the
+finance-india 0.4.0 release on GitHub, and the installed copy updated.
 
 ## Phase 2: more ways for data to arrive (v0.5, ~2–3 weeks)
 
@@ -183,6 +184,26 @@ tool, a finance-india 0.4.0 release on GitHub, updating the installed copy). Eac
 | 2.2 Email transport (Gmail) | Read-only OAuth scope, limited to a search you approve (sender and subject). Attachments go to the same parsers. Token in Windows Credential Manager. Claude Code and Codex never see mail (existing rule) | A bank statement emailed to a test inbox is read by the existing parser; revoking deletes the token and its records |
 | 2.3 API transport | API key or OAuth in Credential Manager; an endpoint allow-list in the manifest, enforced; GET only. First example: Kite Connect holdings, tested only against a fake server | Calls outside the allow-list are refused before sending; tests use only a fake server |
 | 2.4 Settings forms everywhere | Agent and connector settings from the manifest | — |
+
+### Phase 2: progress
+
+Order chosen on 2 Jan 2027: Gmail first, then the API transport.
+
+- **2.1 (the part Gmail needs): done.** A source now has a transport (`folder`, `gmail` or `mcp`;
+  sources made by 0.4 have only a kind and still work). Folder and Gmail sources hand files to the
+  same parser through `connections.read_files`. A file connector accepts Gmail when its manifest
+  has an `email` block (suggested senders, attachment pattern, how many of the newest emails, how
+  many days back); core 0.4 ignores the block, so finance-india 0.5.0 keeps `min_core` 0.4.0.
+- **2.2 Gmail: built, tested against a fake Google only** (`tgagent/gmail.py`, `tests/test_gmail.py`,
+  `tests/fake_gmail.py`, and a browser click-through in `tests/test_ui_smoke.py`). Setup has a
+  Gmail card; Add a source offers "Emails in Gmail" for the CAS connector.
+- **Different from the plan:** the sign-in is stored encrypted with the DPAPI-protected store key,
+  like MCP sign-ins, not in Windows Credential Manager: the protection is the same (this Windows
+  user on this PC) and it keeps one way of storing secrets. You bring your own Google OAuth client
+  (Desktop app): a published TeckGrow client would need Google's verification and a security
+  assessment for the `gmail.readonly` scope.
+- **Not done yet:** a sign-in to a real Gmail inbox (needs your own OAuth client), a parser for the
+  real CAS layout (the connector reads the sample layout only), 2.3 and 2.4.
 
 ## Phase 3: developer kit (v0.6, ~2 weeks)
 
@@ -209,9 +230,9 @@ Gmail, APIs, signing, sandboxing, Mac and Arm. No connector that takes a bank or
 
 ## Decisions needed
 
-1. Phase 2 order: Gmail first, or the API transport first?
+1. ~~Phase 2 order~~: Gmail first (decided 2 Jan 2027).
 2. Types catalogue: in the agents repo, or a separate public repo? (Recommended: separate, from Phase 3.)
-3. Ship Phase 1 as tool v0.4.0 with finance-india 0.4.0?
+3. ~~Ship Phase 1 as tool v0.4.0 with finance-india 0.4.0?~~ Yes, shipped 28 Dec 2026.
 
 ## Order of work for Phase 1
 

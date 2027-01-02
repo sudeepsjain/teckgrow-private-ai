@@ -254,10 +254,48 @@ function renderSettings() {
       "Send hard questions to the large model. Anything that fails the leak check is never sent."),
     list, out,
     h("p", { class: "msg", text: "Claude Code and Codex can normally read files and run commands. Here they run with their file, shell, web and MCP tools turned off, in an empty folder, without your own instruction or memory files; if one tries to use a tool anyway, it is stopped and its answer thrown away. This tool reads your files itself and passes on only the masked text." }),
-    h("p", { class: "msg", text: "Your data, chat and routines are in " + S.home + ", encrypted for your Windows account." }));
+    h("p", { class: "msg", text: "Your data, chat and routines are in " + S.home + ", encrypted for your Windows account." }),
+    gmailCard());
   api("/api/providers", {}).then(({ providers }) => {
     list.replaceChildren(...providers.map((p) => providerRow(p, out)));
   }).catch((e) => { list.replaceChildren(); error(list, e); });
+}
+
+function gmailCard() {
+  const g = S.gmail, out = h("div");
+  const box = h("div", { class: "card form", id: "gmail-card" }, h("h2", { text: "Gmail (optional)" }),
+    h("p", { class: "msg", text: "Some statements arrive by email, such as your mutual fund CAS. With Gmail connected, a source can read the attachments of emails from senders you approve. The emails' own text isn't read or kept, and Claude Code and Codex never see your mail." }));
+  if (g.connected) {
+    box.append(h("p", {}, h("span", { class: "badge pass", text: "connected" }), " ", g.email, h("span", { class: "msg", text: ` · since ${when(g.since)}` })),
+      h("p", { class: "msg", text: "Google's permission is read-only (gmail.readonly), but it covers all your mail: Google has none narrower that can read attachments. This tool itself only runs each Gmail source's search, and checks each email's sender before downloading anything. Internet: " + g.hosts.join(", ") + " only." }),
+      h("div", { class: "row" }, h("button", { class: "link danger", onclick: () => confirmText(out, "Disconnect Gmail? Every Gmail source is revoked and its records deleted, and Google is asked to end this tool's access.", async () => {
+        try { const r = await api("/api/gmail/disconnect", {}); await refresh(); toast(`Gmail disconnected${r.revoked.length ? `; ${r.revoked.length} source(s) revoked` : ""}.`); } catch (e) { error(out, e); }
+      }, null) }, "Disconnect Gmail")), out);
+    return box;
+  }
+  const file = h("input", { type: "file", id: "gmail-client", accept: ".json,application/json" });
+  file.addEventListener("change", async () => {
+    out.replaceChildren();
+    try {
+      const doc = JSON.parse(await file.files[0].text());
+      await api("/api/gmail/client", { file: doc });
+      await refresh(); toast("Client file saved. Now connect Gmail.");
+    } catch (e) { error(out, e instanceof SyntaxError ? new Error("That isn't a JSON file.") : e); }
+  });
+  box.append(h("details", { open: g.client ? null : true }, h("summary", { text: "1 · Your own Google OAuth client (one time, about 10 minutes)" }),
+      h("ol", { class: "msg" },
+        h("li", { text: "In Google Cloud Console (console.cloud.google.com), create a project of your own and enable the Gmail API." }),
+        h("li", { text: "Under Google Auth Platform, set it up for External users and, under Audience, add your own Gmail address as a test user." }),
+        h("li", { text: "Under Clients, create an OAuth client of type Desktop app and download its JSON file." }),
+        h("li", { text: "Choose that file here. It stays on this PC, encrypted." })),
+      h("p", { class: "note", text: "While the app in Google Cloud is in Testing, Google ends the sign-in after 7 days and you connect again. Publishing it for your own use stops that; Google then shows an \"unverified app\" warning, because only you use it." }),
+      h("label", { for: "gmail-client", text: g.client ? `Client ${g.client_id} saved. Choose another file to replace it:` : "OAuth client file (.json)" }), file),
+    h("h3", { class: "sec", text: "2 · Connect" }),
+    h("p", { class: "msg", text: "Your browser opens Google's own sign-in page. This tool never sees your Google password. It asks for read-only access." }),
+    h("div", { class: "row" }, h("button", { class: "primary", disabled: g.client ? null : true, onclick: async () => {
+      try { const r = await runJob("/api/gmail/connect", {}, out); await refresh(); toast(`Gmail connected: ${r.email}.`); } catch (e) { error(out, e); }
+    } }, "Connect Gmail")), out);
+  return box;
 }
 
 function providerRow(p, out) {
@@ -586,7 +624,8 @@ function answerView(r, it) {
 const typeLabel = (t) => (S.types[t] || {}).label || t.replace(/_/g, " ");
 const TYPE_TEXT = (types) => types.filter((t) => t !== "identifiers").map(typeLabel).join(", ");
 const srcById = (id) => S.sources.find((c) => c.id === id);
-const KIND = { folder: "Folder", mcp: "MCP" };
+const KIND = { folder: "Folder", gmail: "Gmail", mcp: "MCP" };
+const HOW = (c) => KIND[c.transport || c.kind] || c.kind;
 const PALETTE = ["#2457c5", "#1f7a4d", "#7a4fc2", "#b4532a", "#0f6f86", "#5b6878"];
 const STATUS = { ready: ["Ready", "p-ok"], check: ["Check data", "p-warn"], needs: ["Needs data", "p-idle"] };
 
@@ -881,7 +920,7 @@ function slotRow(a, s) {
         const others = c.feeds.filter((x) => x !== a.id).length;
         const bits = [!c.live ? "consent ended" : c.status.result === "never" ? "not read yet" : c.status.result === "broken" ? "failed at its last read" : n ? `${n} ${label.toLowerCase()} · read ${ago(c.status.at)}` : "none in it yet"];
         if (others) bits.push(`also feeds ${others} other agent${others > 1 ? "s" : ""}`);
-        return h("div", { class: "src" }, h("span", { class: "kind", text: KIND[c.kind] || c.kind }),
+        return h("div", { class: "src" }, h("span", { class: "kind", text: HOW(c) }),
           h("button", { class: "link plain", onclick: () => manageDrawer(c) }, c.label),
           h("span", { class: "fresh" + (c.live && c.status.result !== "broken" ? "" : " bad"), text: bits.join(" · ") }));
       }) : h("div", { class: "msg", text: "Not connected." + (s.required ? " Needed before it can answer." : " Answers work without it.") }),
@@ -948,7 +987,7 @@ function chooseDrawer(a, s) {
   const boxes = s.offered.map(srcById).filter(Boolean).map((c) => {
     const cb = h("input", { type: "checkbox", id: "bind-" + c.id, value: c.id, checked: s.binding === "all" || s.binding.includes(c.id) ? true : null });
     cb.addEventListener("change", () => { some.checked = true; });
-    return h("label", { class: "switch", for: "bind-" + c.id }, cb, h("span", {}, c.label, h("span", { class: "muted", text: ` · ${KIND[c.kind] || c.kind}` + (c.live ? "" : " · consent ended") })));
+    return h("label", { class: "switch", for: "bind-" + c.id }, cb, h("span", {}, c.label, h("span", { class: "muted", text: ` · ${HOW(c)}` + (c.live ? "" : " · consent ended") })));
   });
   const out = h("div");
   openDrawer(`Where ${a.name} gets ${label}`, h("div", {},
@@ -982,7 +1021,7 @@ function renderSources() {
       const st = c.status || {};
       return h("tr", { class: c.live ? "" : "ended" },
         h("td", {}, h("strong", { text: c.label }), connectorLine(c)),
-        h("td", { class: "nowrap" }, h("span", { class: "kind", text: KIND[c.kind] || c.kind })),
+        h("td", { class: "nowrap" }, h("span", { class: "kind", text: HOW(c) })),
         h("td", { text: TYPE_TEXT(c.provides) }),
         h("td", {}, h("div", { class: "feeds" }, c.feeds.length ? c.feeds.map((id) => h("button", { class: "feed", onclick: () => go("agent", id, "data") }, agentName(id))) : h("span", { class: "msg", text: "no agent" }))),
         h("td", { class: "nowrap" }, st.result === "never" ? h("span", { class: "msg", text: "not read yet" }) : h("span", {}, h("span", { class: "badge " + (RESULT_BADGE[st.result] || "warn"), text: st.result }), " ", ago(st.at))),
@@ -1010,7 +1049,7 @@ function sourceDetail(c) {
   const st = c.status || {};
   const reopen = async () => { await refresh(); const fresh = srcById(c.id); if (fresh && !$("drawer").hidden) openDrawer(fresh.label, sourceDetail(fresh)); };
   return h("div", {},
-    h("div", { class: "row tight" }, h("span", { class: "kind", text: KIND[c.kind] || c.kind }), h("span", { class: "msg", text: meta.name }),
+    h("div", { class: "row tight" }, h("span", { class: "kind", text: HOW(c) }), h("span", { class: "msg", text: meta.name }),
       h("span", { class: "badge " + (RESULT_BADGE[st.result] || "warn"), text: st.result === "never" ? "not read yet" : st.result })),
     h("p", { class: "msg", text: (st.at ? `Read ${ago(st.at)}: ` : "") + (st.message || "") }),
     c.feeds.length ? h("p", {}, "Feeds ", ...c.feeds.flatMap((id, i) => [i ? ", " : "", h("button", { class: "link", onclick: () => { closeDrawer(); go("agent", id, "data"); } }, agentName(id))])) : h("p", { class: "msg", text: "No agent uses it at the moment." }),
@@ -1026,8 +1065,8 @@ function sourceDetail(c) {
           if (held.length) toast(`${held.length} item(s) contained text addressed to an AI. That text was kept away from the models.`);
           await reopen();
         } catch (e) { error(out, e); }
-      } }, c.kind === "mcp" ? "Connect and read" : "Read now") : null,
-      c.kind === "folder" ? h("button", { class: "secondary", onclick: () => api("/api/sources/open", { id: c.id }).catch((e) => error(out, e)) }, "Open the folder") : null),
+      } }, c.kind === "mcp" ? "Connect and read" : c.transport === "gmail" ? "Read from Gmail" : "Read now") : null,
+      c.transport === "folder" ? h("button", { class: "secondary", onclick: () => api("/api/sources/open", { id: c.id }).catch((e) => error(out, e)) }, "Open the folder") : null),
     out,
     h("h3", { class: "sec", text: "Your consent" }),
     h("dl", { class: "perms" },
@@ -1036,9 +1075,10 @@ function sourceDetail(c) {
       h("dt", { text: "Can do" }), h("dd", { text: c.consent.can_do + (c.consent.tools ? ": " + c.consent.tools.join("; ") : "") }),
       c.consent.never ? h("dt", { text: "Never" }) : null, c.consent.never ? h("dd", { text: c.consent.never }) : null,
       h("dt", { text: "Internet" }), h("dd", { text: c.consent.network }),
+      c.consent.note ? h("dt", { text: "Note" }) : null, c.consent.note ? h("dd", { text: c.consent.note }) : null,
       h("dt", { text: "Purpose" }), h("dd", { text: c.consent.purpose }),
       h("dt", { text: "Until" }), h("dd", { text: c.live ? `${c.consent.expires} (given ${c.consent.granted})` : `Ended ${c.consent.expires}: agents can't use it until you renew it` })),
-    (st.files || []).some((f) => f.status !== "ok") ? h("details", {}, h("summary", { text: "Files that weren't read cleanly" }),
+    (st.files || []).some((f) => f.status !== "ok") ? h("details", {}, h("summary", { text: c.transport === "gmail" ? "Emails and attachments that weren't read" : "Files that weren't read cleanly" }),
       h("table", {}, (st.files || []).map((f) => h("tr", {}, h("td", { text: f.file }), h("td", { text: f.status }), h("td", { text: f.detail }))))) : null,
     h("div", { class: "row" },
       h("button", { class: "secondary", onclick: async () => { try { await api("/api/sources/renew", { id: c.id, days: 90 }); await reopen(); toast("Consent extended by 90 days."); } catch (e) { error(out, e); } } }, c.live ? "Extend 90 days" : "Renew for 90 days"),
@@ -1054,8 +1094,14 @@ function addSourceDrawer({ type }) {
     openDrawer(title, h("p", { class: "msg", text: `None of your packages has a connector that brings in ${typeLabel(type).toLowerCase()} yet. A package that does can add one.` }));
     return;
   }
-  let chosen = null;
+  let chosen = null, how = "folder";
   const step2 = h("div", { hidden: true }), step3 = h("div", { hidden: true }), consent = h("div"), out = h("div");
+  const senders = h("input", { type: "text", id: "new-senders", placeholder: "statements@bank.example, camsonline.com" });
+  const subject = h("input", { type: "text", id: "new-subject" });
+  const newest = h("input", { type: "number", id: "new-newest", min: 1, max: 50 });
+  const lookback = h("input", { type: "number", id: "new-days-back", min: 1, max: 3650 });
+  const whereCfg = () => how === "gmail" ? { senders: senders.value, subject: subject.value, newest: newest.value, days: lookback.value }
+    : how === "folder" ? { path: path.value, pattern: pattern.value } : {};
   const path = h("input", { type: "text", id: "new-path", placeholder: "D:\\Statements" });
   const pattern = h("input", { type: "text", id: "new-pattern" });
   const label = h("input", { type: "text", id: "new-label" });
@@ -1066,25 +1112,46 @@ function addSourceDrawer({ type }) {
     if (!chosen) return;
     const m = S.connectors[chosen];
     try {
-      const t = await api("/api/sources/consent", { connector: chosen, config: m.kind === "folder" ? { path: path.value, pattern: pattern.value } : {} });
+      const t = await api("/api/sources/consent", { connector: chosen, how, config: whereCfg() });
       consent.replaceChildren(h("dl", { class: "perms" },
         h("dt", { text: "It sees" }), h("dd", { text: TYPE_TEXT(t.sees) }),
         h("dt", { text: "From" }), h("dd", { text: t.where }),
         h("dt", { text: "It can" }), h("dd", { text: t.can_do + (t.tools ? ": " + t.tools.join("; ") : "") }),
         t.never ? h("dt", { text: "Never" }) : null, t.never ? h("dd", { text: t.never }) : null,
         h("dt", { text: "Internet" }), h("dd", { text: t.network }),
+        t.note ? h("dt", { text: "Note" }) : null, t.note ? h("dd", { text: t.note }) : null,
         h("dt", { text: "Purpose" }), h("dd", { text: t.purpose }),
         h("dt", { text: "Revoke" }), h("dd", { text: "Any time: the source and its records are deleted." })));
     } catch (e) { consent.replaceChildren(); error(consent, e); }
   };
-  const pick = (id) => {
+  const pick = (id, way) => {
     chosen = id;
     const m = S.connectors[id];
+    how = way || m.transports[0];
     for (const el of opts.querySelectorAll(".opt")) el.classList.toggle("sel", el.dataset.id === id);
     step2.hidden = false; step3.hidden = false; add.disabled = false;
-    label.value = m.name;
+    label.value = m.name + (how === "gmail" ? " from Gmail" : "");
     step2.replaceChildren(h("h3", { class: "step", text: "2 · Where" }));
-    if (m.kind === "folder") {
+    if (m.transports.length > 1) {
+      step2.append(h("div", { class: "row tight", role: "radiogroup", "aria-label": "Where it comes from" }, m.transports.map((w) =>
+        h("label", { class: "switch", for: "how-" + w }, h("input", { type: "radio", name: "how", id: "how-" + w, value: w, checked: w === how ? true : null,
+          onchange: () => pick(id, w) }), w === "gmail" ? "Emails in Gmail" : "A folder on this PC"))));
+    }
+    if (how === "gmail") {
+      const e = m.email || {};
+      senders.value = (e.senders || []).join(", "); subject.value = e.subject || "";
+      newest.value = e.newest || 1; lookback.value = e.days || 365;
+      if (!S.gmail.connected) {
+        add.disabled = true;
+        step2.append(h("p", { class: "note", text: "Connect Gmail first. It's in Setup, under Gmail." }),
+          h("button", { class: "secondary sm", onclick: () => { closeDrawer(); go("setup"); } }, "Open Setup"));
+      }
+      step2.append(h("label", { for: "new-senders", text: "From (addresses or domains, separated by commas)" }), senders,
+        e.help ? h("p", { class: "msg", text: e.help }) : h("p", { class: "msg", text: "Check the sender on one of your own emails: only emails from these senders are opened." }),
+        h("label", { for: "new-subject", text: "Subject contains (optional)" }), subject,
+        h("div", { class: "row tight" }, h("label", { for: "new-newest", text: "Read the newest" }), newest, h("label", { for: "new-days-back", text: "emails from the last" }), lookback, h("span", { class: "msg", text: "days" })),
+        h("p", { class: "msg", text: `Only attachments matching ${e.attachments || (m.folder || {}).pattern || "*"} are downloaded, then deleted once they're read.` }));
+    } else if (how === "folder") {
       pattern.value = (m.folder || {}).pattern || "*";
       step2.append(h("label", { for: "new-path", text: (m.folder || {}).help || "Folder" }),
         h("div", { class: "row tight" }, path, h("button", { class: "secondary sm", onclick: async () => {
@@ -1102,20 +1169,19 @@ function addSourceDrawer({ type }) {
   };
   const opts = h("div", { class: "opts" }, ids.map((id) => {
     const m = S.connectors[id];
-    const net = m.kind === "mcp" ? m.mcp.hosts.join(", ") : "none";
+    const net = m.kind === "mcp" ? m.mcp.hosts.join(", ") : m.transports.includes("gmail") ? "none from a folder; Google from Gmail" : "none";
     return h("button", { class: "opt", "data-id": id, onclick: () => pick(id) },
-      h("span", { class: "kind", text: KIND[m.kind] || m.kind }),
+      h("span", { class: "kind", text: m.transports.map((w) => KIND[w]).join(" · ") }),
       h("span", { class: "grow" }, h("strong", { text: m.name }), h("span", { class: "msg", text: m.description })),
       h("span", { class: "net", text: "Internet: " + net }));
   }));
-  path.addEventListener("change", preview);
-  pattern.addEventListener("change", preview);
+  for (const el of [path, pattern, senders, subject, newest, lookback]) el.addEventListener("change", preview);
   add.addEventListener("click", async () => {
     const m = S.connectors[chosen];
     const feed = [...feedBoxes.querySelectorAll("input:checked")].map((i) => i.value);
     try {
       const c = await api("/api/sources/add", { connector: chosen, label: label.value, days: Number(days.value), agents: feed,
-        config: m.kind === "folder" ? { path: path.value, pattern: pattern.value } : {} });
+        how, config: whereCfg() });
       if (m.kind === "folder" && !(m.refresh_options || []).length) {
         const r = await runJob("/api/sources/refresh", { id: c.id, options: {} }, out);
         closeDrawer(); await refresh();

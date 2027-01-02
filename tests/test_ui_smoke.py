@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from test_core import _install_all, _sample_sources, home  # noqa: F401  (home is a fixture)
+from test_gmail import google  # noqa: F401  (a fixture)
 
 CHROME = os.environ.get("TG_CHROME") or next((p for p in (
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -87,3 +88,51 @@ def test_agents_data_choose_and_settings(page):
     pg.goto(base + "#sources")
     pg.wait_for_selector("table.sources")
     assert pg.locator("table.sources tr").count() == 1 + 5
+
+
+def test_gmail_setup_and_a_gmail_source(page, google, monkeypatch, tmp_path):
+    """Setup → choose the client file → Connect Gmail (fake Google) → add the CAS as a Gmail source → read it."""
+    import json
+    import webbrowser
+    from urllib.parse import parse_qs, urlparse
+
+    import httpx
+    from test_gmail import CAS_PASSWORD, CLIENT, _email_block
+
+    def browser(url):                          # the person signs in on (fake) Google's page
+        q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+        httpx.get(q["redirect_uri"], params={"code": "good-code", "state": q["state"]})
+    monkeypatch.setattr(webbrowser, "open", browser)
+    _email_block(monkeypatch)
+    client = tmp_path / "client_secret.json"
+    client.write_text(json.dumps(CLIENT), encoding="utf-8")
+
+    pg = page
+    base = pg.url.split("#")[0]
+    pg.goto(base + "#setup")
+    pg.reload()
+    pg.wait_for_selector("#gmail-card")
+    pg.screenshot(path=str(pg.shots / "g1-setup-gmail.png"), full_page=True)
+    pg.set_input_files("#gmail-client", str(client))
+    pg.wait_for_selector("#gmail-card button:has-text('Connect Gmail'):not([disabled])")
+    pg.click("#gmail-card button:has-text('Connect Gmail')")
+    pg.wait_for_selector("#gmail-card:has-text('test.user@example.com')")
+    pg.screenshot(path=str(pg.shots / "g2-gmail-connected.png"), full_page=True)
+
+    pg.goto(base + "#sources")
+    pg.click("text=+ Add a source")
+    pg.click("#drawer .opt:has-text('CAS PDF')")
+    pg.click("#how-gmail")
+    assert "camsonline.com" in pg.input_value("#new-senders")
+    pg.fill("#new-newest", "2")
+    pg.dispatch_event("#new-newest", "change")
+    pg.wait_for_selector("#drawer dd:has-text('gmail.readonly')")
+    pg.screenshot(path=str(pg.shots / "g3-add-gmail-source.png"), full_page=True)
+    pg.click("#drawer >> text=Give consent and add")
+    pg.wait_for_selector("#drawer button:has-text('Read from Gmail')")
+    pg.fill("#drawer input[type=password]", CAS_PASSWORD)
+    pg.click("#drawer button:has-text('Read from Gmail')")
+    pg.wait_for_selector("#drawer .badge.pass")
+    pg.screenshot(path=str(pg.shots / "g4-gmail-source-read.png"), full_page=True)
+    skipped = pg.locator("#drawer details").filter(has_text="Emails and attachments that weren't read")
+    assert "isn't one you approved" in skipped.text_content()           # the look-alike sender was never opened
