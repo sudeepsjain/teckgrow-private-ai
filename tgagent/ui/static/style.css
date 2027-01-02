@@ -383,7 +383,7 @@ button.opt .msg { display: block; margin: 2px 0 0; }
 .locked { max-width: 640px; margin: 48px auto; padding: 0 22px; }
 .locked li { margin: 8px 0; }
 .addsrc code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; background: #eef1f4; padding: 1px 5px; border-radius: 4px; }
-.perm i.warn { background: var(--warn-lo); color: var(--warn); }
+.perm i.warn { background: var(--warn-lo); color: var(--warn); border-left: 0; padding: 0; margin: 0; border-radius: 50%; }   /* not the .warn callout */
 .slot .verdict .perm { padding: 6px 0 0; border: 0; font-size: 13px; }
 .slot .verdict .perm i { width: 18px; height: 18px; font-size: 11px; }
 .sample-switch { font-size: 13px; white-space: nowrap; }

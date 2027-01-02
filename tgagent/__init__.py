@@ -5,4 +5,4 @@ and acts as the orchestrator. Connectors bring data in from sources you consent 
 an MCP server); agents answer questions from that data. Routine questions are answered on the
 device; hard ones can go to a large model, masked and leak-checked first, if you turn it on.
 """
-__version__ = "0.5.0.dev1"
+__version__ = "0.5.0"

@@ -99,7 +99,7 @@ models only see records that were already fetched.
 | Page | What you do there | Command |
 |---|---|---|
 | Chat | Ask anything. The orchestrator sends it to the right agent, or choose one (or start with `@bills`). Routine questions are answered on the machine; hard ones go, masked, to the large model you chose in Setup, if sending is on; requests to act are refused. Routine results appear here too. The chat is kept encrypted, and you can clear it. | `tgagent ask "What is my net worth?"` |
-| Agents | Each agent as a card: Ready, Check data or Needs data, and the kinds of data it has. Open one for its tabs: **Overview** (questions to try), **Data** (each kind of data it needs, its sources, **+ Add source**, **Choose** which sources feed it, and **Check the data** to correct and confirm what it sees), **Settings** and **Activity**. **Add an agent** from a downloaded zip: review, then install. Remove a package. | `tgagent add finance-india-0.4.0.zip`, `tgagent packages sample finance-india`, `tgagent sources add bank-statements --path D:\Statements`, `tgagent data cashflow`, `tgagent correct cashflow 4701e17d --set category=dining` |
+| Agents | Each agent as a card: Ready, Check data or Needs data, and the kinds of data it has. Open one for its tabs: **Overview** (questions to try), **Data** (each kind of data it needs, its sources, **+ Add source**, **Choose** which sources feed it, and **Check the data** to correct and confirm what it sees), **Settings** and **Activity**. **Add an agent** from a downloaded zip: review, then install. Remove a package. | `tgagent add finance-india-0.5.0.zip`, `tgagent packages sample finance-india`, `tgagent sources add bank-statements --path D:\Statements`, `tgagent data cashflow`, `tgagent correct cashflow 4701e17d --set category=dining` |
 | Sources | Every source once, with what it brings in, which agents it feeds, when it was last read and until when you consented. **Manage** a source to read it now, extend or revoke its consent. | `tgagent sources list`, `tgagent sources revoke c-1a2b3c4d` |
 | Routines | A question on a schedule: every day, week or month at a time you choose, asking one agent or any. Run now, pause, delete. | `tgagent routines add --question "What did I spend this month?" --every month --day 31 --at 20:00` |
 | Activity | Every consent, read, routing decision, routine, package added or removed, and sent request. Counts only, never the data. | `tgagent audit` |
@@ -159,7 +159,7 @@ The Kite connector uses Zerodha's official MCP server (`https://mcp.kite.trade/m
 Connecting your real Zerodha account is your decision. The tests use a fake server with made-up
 holdings.
 
-### Connecting to a company's API: Kite Connect (0.5, in development)
+### Connecting to a company's API: Kite Connect
 
 Zerodha can also be read through the Kite Connect API, with a Kite Connect app of your own (the
 free Personal plan is enough: this reads holdings and the funds balance, not market data).
@@ -181,7 +181,7 @@ free Personal plan is enough: this reads holdings and the funds balance, not mar
 The MCP connector and the API connector bring in the same records. Tests use a fake Kite Connect
 server that also offers an orders path, which is never reached.
 
-### Statements that arrive by email: Gmail (0.5, in development)
+### Statements that arrive by email: Gmail
 
 A connector that reads files can also take them from Gmail, if its package says so (the CAS
 connector does). The same parser reads the attachment as it would a file in a folder.
@@ -223,7 +223,7 @@ including a look-alike sender that must never be opened.
 - Records, agents' own data, the chat, routines and MCP sign-ins are encrypted (Fernet / AES-GCM). The key is
   protected with Windows DPAPI, so it only opens for your Windows account on this PC.
 - A statement password is typed when you read the source and then forgotten, unless you tick
-  "Remember it on this PC" (0.5). It's then kept encrypted the same way, only after it has opened
+  "Remember it on this PC". It's then kept encrypted the same way, only after it has opened
   a file, and deleted when you press Forget or remove the source. The screens show how many are
   saved, never the password itself.
 - Folder sources read only the folder you chose (not its subfolders) and only the file pattern
@@ -288,7 +288,7 @@ normally read files and run commands, so each is started for one answer with tho
   right, so the check errs towards caution.
 - Each agent lets you correct only the fields its author listed as correctable.
 - Gmail is the only email service.
-- From finance-india 0.5, a real CAS is read with the open-source casparser library. It takes only
+- A real CAS is read with the open-source casparser library. It takes only
   the original PDF from CAMS, KFintech, NSDL or CDSL: a copy printed to PDF again, one rebuilt by
   another website, or an MF Central statement is refused. It is tested on made-up data in
   casparser's own format, not yet on a real statement. A fund whose transactions don't add up to

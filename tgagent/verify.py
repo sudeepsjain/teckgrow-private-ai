@@ -96,7 +96,9 @@ def agent(aid: str) -> dict:
                 continue
             exp = _expected(c["connector"], t) if connections.is_sample(c) else None
             if exp is not None:
-                checks.append({"state": "ok", "text": f"{name}: sample loaded correctly ({_n(n, label)}, as expected)."}
+                checks.append({"state": "ok", "text": f"{name}: the sample has no {_lower(label)}, as expected."}
+                              if n == exp == 0 else
+                              {"state": "ok", "text": f"{name}: sample loaded correctly ({_n(n, label)}, as expected)."}
                               if n == exp else
                               {"state": "problem", "text": f"{name}: the sample should give {_n(exp, label)}, but {n} "
                                                            "were loaded. Turn Sample data off and on to load it again."})
