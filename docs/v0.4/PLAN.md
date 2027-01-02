@@ -193,7 +193,8 @@ Order chosen on 2 Jan 2027: Gmail first, then the API transport.
   sources made by 0.4 have only a kind and still work). Folder and Gmail sources hand files to the
   same parser through `connections.read_files`. A file connector accepts Gmail when its manifest
   has an `email` block (suggested senders, attachment pattern, how many of the newest emails, how
-  many days back); core 0.4 ignores the block, so finance-india 0.5.0 keeps `min_core` 0.4.0.
+  many days back). finance-india 0.5.0 needs core 0.5 (`min_core` 0.5.0), because core 0.4 refuses
+  its new `api` connector.
 - **2.2 Gmail: built, tested against a fake Google only** (`tgagent/gmail.py`, `tests/test_gmail.py`,
   `tests/fake_gmail.py`, and a browser click-through in `tests/test_ui_smoke.py`). Setup has a
   Gmail card; Add a source offers "Emails in Gmail" for the CAS connector.
@@ -202,8 +203,14 @@ Order chosen on 2 Jan 2027: Gmail first, then the API transport.
   user on this PC) and it keeps one way of storing secrets. You bring your own Google OAuth client
   (Desktop app): a published TeckGrow client would need Google's verification and a security
   assessment for the `gmail.readonly` scope.
-- **Not done yet:** a sign-in to a real Gmail inbox (needs your own OAuth client), a parser for the
-  real CAS layout (the connector reads the sample layout only), 2.3 and 2.4.
+- **2.3 API transport: built, tested against a fake Kite Connect server only** (`tgagent/api_link.py`,
+  `tests/test_kite_api.py`, `tests/fake_kite_api.py`). A connector of kind `api` declares its https
+  base, hosts, sign-in type (`header-key` or `kite-connect`) and the paths and query values it may
+  read; its code gets only a checked `get()`. Keys are typed into Add a source and stored
+  encrypted (DPAPI store key, as above). finance-india 0.5.0 adds "Zerodha Kite (Kite Connect
+  API)" next to the MCP connector; both share `kite_rows.py`, so they bring in the same records.
+- **Not done yet:** a sign-in to a real Gmail inbox or a real Kite Connect app (both need your own
+  app), a parser for the real CAS layout (the connector reads the sample layout only), and 2.4.
 
 ## Phase 3: developer kit (v0.6, ~2 weeks)
 

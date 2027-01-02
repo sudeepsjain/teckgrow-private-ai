@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .. import (__version__, agent_config, audit, chat, connections, corrections, datatypes, gmail, hardware, llm, mcp_link,
+from .. import (__version__, agent_config, api_link, audit, chat, connections, corrections, datatypes, gmail, hardware, llm, mcp_link,
                packages, paths, pipeline, plan, providers, routines, runtime, selftest, slm, snapshot)
 from ..artifacts import MODELS, RUNTIMES
 
@@ -232,6 +232,9 @@ def state() -> dict:
     conn_meta = packages.connectors()
     for cm in conn_meta.values():
         cm["transports"] = connections.transports(cm)
+        if cm["kind"] == "api":
+            cm["secrets"] = api_link.secret_fields(cm["api"])
+            cm["redirect"] = f"http://127.0.0.1:{api_link.KITE_PORT}/" if cm["api"]["auth"]["type"] == "kite-connect" else ""
     st = selftest.last() or {}
     agents = [_agent_state(aid, m, conns, live, conn_meta, st) for aid, m in packages.agents_meta().items()]
     for c in conns:
@@ -525,7 +528,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "Choose a provider."}, 400)
                 return self._json({"job": job(do_provider_test, pid, str(body.get("model") or ""), exclusive=False)})
         except (packages.PackageError, connections.ConnectionError_, mcp_link.NotAllowed, routines.RoutineError,
-                gmail.GmailError, FileNotFoundError, RuntimeError, ValueError) as e:
+                gmail.GmailError, api_link.APIError, FileNotFoundError, RuntimeError, ValueError) as e:
             return self._json({"error": str(e)}, 400)
         return self._json({"error": "not found"}, 404)
 

@@ -136,3 +136,39 @@ def test_gmail_setup_and_a_gmail_source(page, google, monkeypatch, tmp_path):
     pg.screenshot(path=str(pg.shots / "g4-gmail-source-read.png"), full_page=True)
     skipped = pg.locator("#drawer details").filter(has_text="Emails and attachments that weren't read")
     assert "isn't one you approved" in skipped.text_content()           # the look-alike sender was never opened
+
+
+def test_kite_api_source_with_keys(page, monkeypatch):
+    """Add the Kite Connect API source with (made-up) keys, then connect and read against a fake Kite."""
+    import functools
+    import socket
+
+    from tgagent import api_link, packages
+    if "zerodha-kite-api" not in packages.connectors():
+        pytest.skip("this copy of the agents repo predates the Kite Connect API connector")
+    from fake_kite_api import KEY, SECRET, FakeKiteAPI
+    from test_kite_api import _opts
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        monkeypatch.setattr(api_link, "KITE_PORT", s.getsockname()[1])
+    fake = FakeKiteAPI()
+    monkeypatch.setattr(api_link, "fetch", functools.partial(api_link.fetch, **_opts(fake)))   # never the real Kite
+    try:
+        pg = page
+        base = pg.url.split("#")[0]
+        pg.goto(base + "#sources")
+        pg.click("text=+ Add a source")
+        pg.click("#drawer .opt:has-text('Kite Connect API')")
+        pg.wait_for_selector("#key-api_key")
+        pg.fill("#key-api_key", KEY)
+        pg.fill("#key-api_secret", SECRET)
+        pg.wait_for_selector("#drawer dd:has-text('GET /portfolio/holdings')")
+        pg.screenshot(path=str(pg.shots / "k1-add-kite-api.png"), full_page=True)
+        pg.click("#drawer >> text=Give consent and add")
+        pg.click("#drawer button:has-text('Connect and read')")
+        pg.wait_for_selector("#drawer .badge.pass")
+        pg.screenshot(path=str(pg.shots / "k2-kite-api-read.png"), full_page=True)
+        assert "records fetched" in pg.inner_text("#drawer") and KEY not in pg.content()
+        assert not any(p.startswith("/orders") for _, p in fake.log)
+    finally:
+        fake.stop()

@@ -159,6 +159,28 @@ The Kite connector uses Zerodha's official MCP server (`https://mcp.kite.trade/m
 Connecting your real Zerodha account is your decision. The tests use a fake server with made-up
 holdings.
 
+### Connecting to a company's API: Kite Connect (0.5, in development)
+
+Zerodha can also be read through the Kite Connect API, with a Kite Connect app of your own (the
+free Personal plan is enough: this reads holdings and the funds balance, not market data).
+
+- **Your keys, typed here.** You create the app at developers.kite.trade with the redirect URL
+  `http://127.0.0.1:51988/`, and type its API key and secret into Add a source. They're stored
+  encrypted with the DPAPI-protected key, never in `connections.json`, and never handed to the
+  package's code: the core adds them to each request itself.
+- **Sign-in on Kite's page.** Kite sends a one-time request token back to this PC; the core swaps
+  it, with a checksum of your key and secret, for the day's access token. This tool never sees
+  your Kite password. Kite ends the sign-in at 6 am every morning, so the first read each day
+  opens Kite's page again.
+- **Read-only, enforced in code.** The package lists the exact paths it may read
+  (`/portfolio/holdings`, `/mf/holdings`, `/user/margins`). The connector gets only a `get()`
+  that refuses anything else before it's sent, and only GET is ever sent by it. The core itself
+  sends just the sign-in and log-out calls. Orders, GTT and alerts can't be reached.
+- **Revoke.** Revoking the source logs out at Kite and deletes the keys and its records.
+
+The MCP connector and the API connector bring in the same records. Tests use a fake Kite Connect
+server that also offers an orders path, which is never reached.
+
 ### Statements that arrive by email: Gmail (0.5, in development)
 
 A connector that reads files can also take them from Gmail, if its package says so (the CAS

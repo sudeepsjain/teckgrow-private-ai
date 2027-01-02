@@ -44,7 +44,7 @@ SETTING_TYPES = ("choice", "number", "text", "toggle")
 HOST_RE = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
 V2 = "0.4.0"                                              # the first core that reads manifest v2
 REQUIRED = ("id", "name", "version", "description", "permissions")
-KINDS = ("folder", "mcp")
+KINDS = ("folder", "mcp", "api")
 
 
 class PackageError(Exception):
@@ -77,6 +77,8 @@ def validate(m: dict) -> list[str]:
         errs += [f"{where}: bad record type {t!r}" for t in c.get("provides", []) if not _type_ok(t, m)]
         if "email" in c:
             errs += _check_email(c["email"], c.get("kind"), where)
+        if c.get("kind") == "api":
+            errs += _check_api(c.get("api"), where)
         if c.get("kind") == "mcp":
             mcp = c.get("mcp") or {}
             url = mcp.get("url", "")
@@ -141,6 +143,37 @@ def _check_email(e, kind, where: str) -> list[str]:
         errs.append(f"{where}: email.newest must be 1 to {gmail.MAX_MESSAGES}")
     if "days" in e and not (isinstance(e["days"], int) and 1 <= e["days"] <= gmail.MAX_DAYS):
         errs.append(f"{where}: email.days must be 1 to {gmail.MAX_DAYS}")
+    return errs
+
+
+def _check_api(api, where: str) -> list[str]:
+    """An API connector: https address on a declared host, a sign-in type the core knows, and the
+    paths (and query values) it may read. Only GET is ever sent."""
+    from . import api_link
+    if not isinstance(api, dict):
+        return [f"{where}: an api connector needs an \"api\" block"]
+    errs = []
+    hosts = api.get("hosts") or []
+    if not isinstance(hosts, list) or not hosts or not all(isinstance(h, str) and HOST_RE.match(h) for h in hosts):
+        errs.append(f"{where}: api.hosts must list host names")
+    u = urlparse(str(api.get("base", "")))
+    if u.scheme != "https" or u.hostname not in hosts or u.query or u.fragment:
+        errs.append(f"{where}: api.base must be an https address on one of api.hosts")
+    auth = api.get("auth") or {}
+    if auth.get("type") not in api_link.AUTH_TYPES:
+        errs.append(f"{where}: api.auth.type must be one of {api_link.AUTH_TYPES}")
+    if auth.get("type") == "header-key":
+        if not re.match(r"^[A-Za-z][A-Za-z0-9-]{0,40}$", str(auth.get("header", "Authorization"))) or "{key}" not in str(auth.get("format", "{key}")):
+            errs.append(f"{where}: api.auth needs a header name and a format containing {{key}}")
+    allow = api.get("allow")
+    if not isinstance(allow, dict) or not allow:
+        errs.append(f"{where}: api.allow must list the paths it may read")
+    else:
+        for path, rules in allow.items():
+            if not re.match(r"^/[A-Za-z0-9/_.-]*$", path) or ".." in path:
+                errs.append(f"{where}: api.allow path {path!r} must be a plain path such as /portfolio/holdings")
+            if not isinstance(rules, dict) or any(v != "*" and not isinstance(v, list) for v in rules.values()):
+                errs.append(f"{where}: api.allow.{path} must map each query parameter to a list of values or '*'")
     return errs
 
 

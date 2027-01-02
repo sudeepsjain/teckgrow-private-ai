@@ -381,3 +381,4 @@ button.opt .msg { display: block; margin: 2px 0 0; }
 .afoot > span, .afoot > div { min-width: 0; }
 .locked { max-width: 640px; margin: 48px auto; padding: 0 22px; }
 .locked li { margin: 8px 0; }
+.addsrc code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; background: #eef1f4; padding: 1px 5px; border-radius: 4px; }

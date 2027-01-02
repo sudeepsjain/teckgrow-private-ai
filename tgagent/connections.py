@@ -1,8 +1,8 @@
 """Your sources, and the consent behind each one.
 
 A connection is one source you've added: a connector (the parser) plus the way its data arrives
-(its transport): a folder you chose, emails in your Gmail that match a search you approved, or
-an MCP server. Folder and Gmail sources hand files to the same parser. Like an Account Aggregator consent, each states:
+(its transport): a folder you chose, emails in your Gmail that match a search you approved, an
+MCP server, or a company's API. Folder and Gmail sources hand files to the same parser. Like an Account Aggregator consent, each states:
 
     sees      the record types it brings in, from that one place
     can_do    "read" - nothing in this version can act on your behalf
@@ -22,7 +22,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import agent_config, audit, datatypes, gmail, mcp_link, packages, paths, records
+from . import agent_config, api_link, audit, datatypes, gmail, mcp_link, packages, paths, records
 
 EXPIRY_DAYS = (30, 90, 365)
 MAX_FILES = 500
@@ -73,15 +73,15 @@ def live() -> list[dict]:
 
 
 def transport(c: dict) -> str:
-    """How a source's data arrives: folder, gmail or mcp (0.4 sources have only a kind)."""
-    return c.get("transport") or ("mcp" if c.get("kind") == "mcp" else "folder")
+    """How a source's data arrives: folder, gmail, mcp or api (0.4 sources have only a kind)."""
+    return c.get("transport") or (c.get("kind") if c.get("kind") in ("mcp", "api") else "folder")
 
 
 def transports(meta: dict) -> list[str]:
     """The ways a connector's data can arrive. A file parser reads a folder, and Gmail too if its
     manifest has an "email" block (which also suggests the senders to search for)."""
-    if meta["kind"] == "mcp":
-        return ["mcp"]
+    if meta["kind"] in ("mcp", "api"):
+        return [meta["kind"]]
     return ["folder", "gmail"] if isinstance(meta.get("email"), dict) else ["folder"]
 
 
@@ -89,8 +89,14 @@ def _attachments(meta: dict) -> str:
     return (meta.get("email") or {}).get("attachments") or meta.get("folder", {}).get("pattern") or "*"
 
 
+def _default_how(meta: dict) -> str:
+    return meta["kind"] if meta["kind"] in ("mcp", "api") else "folder"
+
+
 def describe(meta: dict, config: dict, how: str = "") -> str:
-    how = how or ("mcp" if meta["kind"] == "mcp" else "folder")
+    how = how or _default_how(meta)
+    if how == "api":
+        return f"the API at {meta['api']['base']}"
     if how == "gmail":
         return gmail.describe(config)
     if how == "folder":
@@ -100,15 +106,24 @@ def describe(meta: dict, config: dict, how: str = "") -> str:
 
 def consent_text(meta: dict, config: dict, how: str = "") -> dict:
     """What the consent screen shows, generated from the manifest, so it can't say less than the code does."""
-    how = how or ("mcp" if meta["kind"] == "mcp" else "folder")
+    how = how or _default_how(meta)
     out = {"sees": meta["provides"], "where": describe(meta, config, how), "can_do": "Read only",
-           "network": {"folder": "None", "gmail": ", ".join(gmail.HOSTS)}.get(how) or ", ".join(meta["mcp"]["hosts"]),
+           "network": {"folder": "None", "gmail": ", ".join(gmail.HOSTS)}.get(how) or ", ".join(meta[how]["hosts"]),
            "purpose": meta.get("purpose", f"Let your agents answer questions using your {meta['name'].lower()}.")}
     if how == "gmail":
         out["never"] = "Send, delete, label or change mail; open emails outside this search or from other senders"
         out["note"] = ("Google's permission (gmail.readonly) would let this tool read any of your mail; Google has "
                        "none narrower that can read attachments. This tool itself runs only the search above and "
                        "checks each email's sender before downloading anything.")
+    if how == "api":
+        def q(rules):
+            return "(" + ", ".join(f"{k}: any" if v == "*" else f"{k}: " + " | ".join(map(str, v))
+                                   for k, v in rules.items()) + ")" if rules else ""
+        out["tools"] = [f"GET {p}{q(r or {})}" for p, r in meta["api"]["allow"].items()]
+        out["never"] = meta["api"].get("never", "Anything not listed above: only these reads are ever sent")
+        if meta["api"]["auth"]["type"] == "kite-connect":
+            out["note"] = ("You sign in on Kite's own page; this tool never sees your Kite password. Your API key and "
+                           "secret are stored encrypted on this PC. Kite ends the sign-in every morning.")
     if meta["kind"] == "mcp":
         def arg(k, v):
             return f"{k}: any" if v == "*" else f"{k}: " + " | ".join(map(str, v))
@@ -136,6 +151,10 @@ def clean_config(meta: dict, config: dict, how: str) -> dict:
                   "pattern": (config.get("pattern") or meta.get("folder", {}).get("pattern") or "*").strip()}
         if any(x in config["pattern"] for x in ("/", "\\", "..")):
             raise ConnectionError_("The file pattern can't contain a folder, such as *.csv or statement*.pdf.")
+    elif how == "api":
+        config = {"url": meta["api"]["base"]}          # fixed by the manifest; the keys are stored apart
+        if meta["api"]["auth"]["type"] == "kite-connect":
+            config["port"] = api_link.KITE_PORT
     else:
         config = {"url": meta["mcp"]["url"]}           # fixed by the manifest; not editable
     return config
@@ -153,11 +172,18 @@ def add(connector_id: str, config: dict, label: str = "", expires_days: int = 90
     how = how or transports(meta)[0]
     if how == "gmail" and not gmail.status()["connected"]:
         raise ConnectionError_("Connect Gmail in Setup first.")
+    typed_keys = (config or {}).get("keys") or {}
     config = clean_config(meta, config, how)
+    conn_id = "c-" + secrets.token_hex(4)
+    if how == "api":
+        try:
+            api_link.save_keys(conn_id, meta["api"], typed_keys)       # encrypted, never in connections.json
+        except api_link.APIError as e:
+            raise ConnectionError_(str(e)) from None
     today = date.today()
     text = consent_text(meta, config, how)
     conn = {
-        "id": "c-" + secrets.token_hex(4), "connector": connector_id, "package": meta["package"],
+        "id": conn_id, "connector": connector_id, "package": meta["package"],
         "label": (label or meta["name"]).strip()[:60], "kind": meta["kind"], "transport": how, "config": config,
         "consent": {**text, "purpose": purpose or text["purpose"], "granted": today.isoformat(),
                     "expires": (today + timedelta(days=expires_days)).isoformat()},
@@ -191,6 +217,8 @@ def revoke(conn_id: str, reason: str = "you revoked it") -> None:
     if c["kind"] == "mcp" and meta and not any(x["connector"] == c["connector"] for x in all_connections()
                                                if x["id"] != conn_id):
         mcp_link.forget_login(meta)
+    if transport(c) == "api":
+        api_link.forget(meta, c)
     if transport(c) == "gmail" and not any(transport(x) == "gmail" for x in all_connections() if x["id"] != conn_id):
         gmail.disconnect(reason="your last Gmail source was revoked")      # nothing uses the sign-in now
     _save_all([x for x in all_connections() if x["id"] != conn_id])
@@ -255,7 +283,7 @@ def _health(report: list[dict], recs: dict) -> tuple[str, str]:
 
 
 def refresh(conn_id: str, options: dict | None = None, report=lambda m, f=None: None,
-            mcp_server=None) -> dict:
+            mcp_server=None, api_opts: dict | None = None) -> dict:
     """Fetch a source again, replace its records, and let the agents that need them prepare."""
     c = get(conn_id)
     if not consent_live(c):
@@ -278,12 +306,17 @@ def refresh(conn_id: str, options: dict | None = None, report=lambda m, f=None: 
             result, message = _health(files, recs)
             message = message.replace("file(s)", "attachment(s)").replace("No files in this source's format were found.",
                                                                           "No attachments in this source's format were found.")
+        elif transport(c) == "api":
+            report(f"Connecting to {c['label']}…", None)
+            recs, calls = api_link.fetch(meta, module, c, report, **(api_opts or {}))
+            n = sum(len(v) for k, v in recs.items() if k != "identifiers")
+            result, message = ("ok", f"{n} records fetched.") if n else ("warning", "The API returned no records.")
         else:
             report(f"Connecting to {c['label']}…", None)
             recs, calls = mcp_link.fetch(meta, module, c, report, server=mcp_server)
             n = sum(len(v) for k, v in recs.items() if k != "identifiers")
             result, message = ("ok", f"{n} records fetched.") if n else ("warning", "The server returned no records.")
-    except (mcp_link.NotAllowed, mcp_link.MCPFailure, ConnectionError_, gmail.GmailError) as e:
+    except (mcp_link.NotAllowed, mcp_link.MCPFailure, ConnectionError_, gmail.GmailError, api_link.APIError) as e:
         result, message, recs = "broken", str(e), None
     except Exception as e:                      # keep the old records; say what went wrong
         result, message, recs = "broken", f"{type(e).__name__}: {e}"[:300], None

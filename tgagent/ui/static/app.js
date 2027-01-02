@@ -624,7 +624,7 @@ function answerView(r, it) {
 const typeLabel = (t) => (S.types[t] || {}).label || t.replace(/_/g, " ");
 const TYPE_TEXT = (types) => types.filter((t) => t !== "identifiers").map(typeLabel).join(", ");
 const srcById = (id) => S.sources.find((c) => c.id === id);
-const KIND = { folder: "Folder", gmail: "Gmail", mcp: "MCP" };
+const KIND = { folder: "Folder", gmail: "Gmail", mcp: "MCP", api: "API" };
 const HOW = (c) => KIND[c.transport || c.kind] || c.kind;
 const PALETTE = ["#2457c5", "#1f7a4d", "#7a4fc2", "#b4532a", "#0f6f86", "#5b6878"];
 const STATUS = { ready: ["Ready", "p-ok"], check: ["Check data", "p-warn"], needs: ["Needs data", "p-idle"] };
@@ -1065,7 +1065,7 @@ function sourceDetail(c) {
           if (held.length) toast(`${held.length} item(s) contained text addressed to an AI. That text was kept away from the models.`);
           await reopen();
         } catch (e) { error(out, e); }
-      } }, c.kind === "mcp" ? "Connect and read" : c.transport === "gmail" ? "Read from Gmail" : "Read now") : null,
+      } }, ["mcp", "api"].includes(c.kind) ? "Connect and read" : c.transport === "gmail" ? "Read from Gmail" : "Read now") : null,
       c.transport === "folder" ? h("button", { class: "secondary", onclick: () => api("/api/sources/open", { id: c.id }).catch((e) => error(out, e)) }, "Open the folder") : null),
     out,
     h("h3", { class: "sec", text: "Your consent" }),
@@ -1100,8 +1100,10 @@ function addSourceDrawer({ type }) {
   const subject = h("input", { type: "text", id: "new-subject" });
   const newest = h("input", { type: "number", id: "new-newest", min: 1, max: 50 });
   const lookback = h("input", { type: "number", id: "new-days-back", min: 1, max: 3650 });
+  const keyBox = h("div");
   const whereCfg = () => how === "gmail" ? { senders: senders.value, subject: subject.value, newest: newest.value, days: lookback.value }
-    : how === "folder" ? { path: path.value, pattern: pattern.value } : {};
+    : how === "folder" ? { path: path.value, pattern: pattern.value }
+    : how === "api" ? { keys: Object.fromEntries([...keyBox.querySelectorAll("input[data-key]")].map((i) => [i.dataset.key, i.value])) } : {};
   const path = h("input", { type: "text", id: "new-path", placeholder: "D:\\Statements" });
   const pattern = h("input", { type: "text", id: "new-pattern" });
   const label = h("input", { type: "text", id: "new-label" });
@@ -1158,6 +1160,13 @@ function addSourceDrawer({ type }) {
           const r = await api("/api/pick-folder", {}); if (r.path) { path.value = r.path; preview(); }
         } }, "Browse…")),
         h("details", {}, h("summary", { text: "Which files" }), h("label", { for: "new-pattern", text: "File pattern (only this folder, not its subfolders)" }), pattern));
+    } else if (how === "api") {
+      keyBox.replaceChildren(...(m.secrets || []).flatMap((f) => [h("label", { for: "key-" + f.id, text: f.label }),
+        h("input", { id: "key-" + f.id, "data-key": f.id, type: f.secret ? "password" : "text", autocomplete: "off", spellcheck: "false" })]));
+      step2.append(h("p", { text: `API: ${m.api.base}. Only these reads are ever sent: ${Object.keys(m.api.allow).join(", ")}.` }),
+        m.help ? h("p", { class: "msg", text: m.help }) : null,
+        m.redirect ? h("p", { class: "msg" }, "Redirect URL to register: ", h("code", { text: m.redirect })) : null,
+        keyBox, h("p", { class: "msg", text: "The keys are stored encrypted on this PC and never shown again. When you connect, your browser opens the provider's own login page; this tool never sees your password." }));
     } else {
       step2.append(h("p", { text: `Server: ${m.mcp.url}. When you connect, your browser opens the provider's own login page. This tool never sees your password.` }));
     }
@@ -1169,7 +1178,7 @@ function addSourceDrawer({ type }) {
   };
   const opts = h("div", { class: "opts" }, ids.map((id) => {
     const m = S.connectors[id];
-    const net = m.kind === "mcp" ? m.mcp.hosts.join(", ") : m.transports.includes("gmail") ? "none from a folder; Google from Gmail" : "none";
+    const net = ["mcp", "api"].includes(m.kind) ? m[m.kind].hosts.join(", ") : m.transports.includes("gmail") ? "none from a folder; Google from Gmail" : "none";
     return h("button", { class: "opt", "data-id": id, onclick: () => pick(id) },
       h("span", { class: "kind", text: m.transports.map((w) => KIND[w]).join(" · ") }),
       h("span", { class: "grow" }, h("strong", { text: m.name }), h("span", { class: "msg", text: m.description })),
@@ -1190,7 +1199,7 @@ function addSourceDrawer({ type }) {
         await refresh();
         const fresh = srcById(c.id);
         openDrawer(fresh.label, sourceDetail(fresh));
-        toast(m.kind === "mcp" ? "Added. Now connect and read it." : "Added. Fill in what it needs, then read it.");
+        toast(["mcp", "api"].includes(m.kind) ? "Added. Now connect and read it." : "Added. Fill in what it needs, then read it.");
       }
     } catch (e) { error(out, e); }
   });
