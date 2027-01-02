@@ -150,11 +150,13 @@ def _main(argv=None) -> int:
         ok = []
         for p in preview["packages"]:
             print(f"\n{p['name']} {p.get('version', '')} by {p.get('author') or 'unknown'}"
-                  + (f"  (replaces {p['installed_version']})" if p.get("installed_version") else ""))
+                  + (f"  ({'reinstalls' if p['installed_version'] == p.get('version') else 'replaces'} {p['installed_version']})" if p.get("installed_version") else ""))
             for a in p.get("agents", []):
                 print(f"  agent      {a['name']}: reads {', '.join(t for t in a['needs'] if t != 'identifiers')}")
             for c in p.get("connectors", []):
-                net = f"internet: {', '.join(c['mcp']['hosts'])}, read-only tools" if c.get("kind") == "mcp" else "internet: none"
+                net = (f"internet: {', '.join(c['mcp']['hosts'])}, read-only tools" if c.get("kind") == "mcp"
+                       else f"internet: {', '.join(c['api']['hosts'])}, read-only calls" if c.get("kind") == "api"
+                       else "internet: none from a folder; Google if read from Gmail" if c.get("email") else "internet: none")
                 print(f"  connector  {c['name']}: brings in {', '.join(t for t in c['provides'] if t != 'identifiers')}; {net}")
             if p.get("permissions"):
                 print(f"  large model: {p['permissions'].get('large_model')}")

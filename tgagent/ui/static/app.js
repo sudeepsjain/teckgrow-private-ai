@@ -807,14 +807,14 @@ function previewView(pv, out) {
     picks[p.id] = cb;
     return h("div", { class: "card" + (ok ? "" : " expired") },
       h("label", { class: "switch", for: "pick-" + p.id }, cb, h("strong", { text: `${p.name} ${p.version || ""}` })),
-      h("div", { class: "meta", text: `${p.category || "Agent package"} · by ${p.author || "unknown"}` + (p.installed_version ? ` · replaces version ${p.installed_version}; your sources, corrections and chat are kept` : "") }),
+      h("div", { class: "meta", text: `${p.category || "Agent package"} · by ${p.author || "unknown"}` + (p.installed_version ? ` · ${p.installed_version === p.version ? "reinstalls" : "replaces"} version ${p.installed_version}; your sources, corrections and chat are kept` : "") }),
       p.description ? h("p", { text: p.description }) : null,
       (p.agents || []).length ? h("h4", { text: "Agents" }) : null,
       h("ul", { class: "reads" }, (p.agents || []).map((a) => h("li", {}, h("strong", { text: a.name + ": " }), a.description,
         h("div", { class: "meta", text: "Reads: " + TYPE_TEXT(a.needs) })))),
       (p.connectors || []).length ? h("h4", { text: "Connectors" }) : null,
       h("ul", { class: "reads" }, (p.connectors || []).map((c) => h("li", {}, h("strong", { text: c.name + ": " }), c.description,
-        h("div", { class: "meta", text: `Brings in: ${TYPE_TEXT(c.provides)} · ` + (c.kind === "mcp" ? `Internet: ${c.mcp.hosts.join(", ")} only, read-only tools` : "Internet: none, reads a folder you choose") })))),
+        h("div", { class: "meta", text: `Brings in: ${TYPE_TEXT(c.provides)} · ` + reviewNet(c) })))),
       p.permissions ? h("dl", { class: "perms" }, h("dt", { text: "Large model" }), h("dd", { text: p.permissions.large_model || "not declared" }),
         (p.requires || []).length ? h("dt", { text: "Also installs" }) : null, (p.requires || []).length ? h("dd", { text: p.requires.join(", ") + " (Python libraries, from PyPI)" }) : null) : null,
       p.errors.length ? h("div", { class: "err", text: "Can't be installed: " + p.errors.join("; ") }) : null);
@@ -1294,6 +1294,11 @@ function addSourceDrawer({ type }) {
 // ---- checking an agent's data ---------------------------------------------------------------
 const SNAP_CLASS = { confirmed: "why", changed: "warn", unconfirmed: "warn" };
 const money = (v) => typeof v === "number" ? (v < 0 ? "−₹" : "₹") + Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 }) : v;
+// What a connector may reach, as the review before installing shows it.
+const reviewNet = (c) => c.kind === "mcp" ? `Internet: ${c.mcp.hosts.join(", ")} only, read-only tools`
+  : c.kind === "api" ? `Internet: ${c.api.hosts.join(", ")} only, read-only calls`
+  : c.email ? "Internet: none from a folder you choose; Google, if you read it from Gmail"
+  : "Internet: none, reads a folder you choose";
 const cellText = (v, kind) => v === null || v === undefined ? "" : Array.isArray(v) ? v.join(", ") :
   kind === "money" ? money(v) : typeof v === "number" ? v.toLocaleString("en-IN", { maximumFractionDigits: 3 }) : String(v);
 
