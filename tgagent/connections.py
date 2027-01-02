@@ -22,7 +22,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import agent_config, api_link, audit, datatypes, gmail, mcp_link, packages, paths, records
+from . import agent_config, api_link, audit, datatypes, gmail, mcp_link, packages, paths, records, store
 
 EXPIRY_DAYS = (30, 90, 365)
 MAX_FILES = 500
@@ -213,6 +213,7 @@ def renew(conn_id: str, expires_days: int = 90) -> dict:
 def revoke(conn_id: str, reason: str = "you revoked it") -> None:
     c = get(conn_id)
     had = records.delete(conn_id)
+    forget_options(conn_id, reason="the source was removed")
     meta = packages.connectors().get(c["connector"])
     if c["kind"] == "mcp" and meta and not any(x["connector"] == c["connector"] for x in all_connections()
                                                if x["id"] != conn_id):
@@ -224,6 +225,75 @@ def revoke(conn_id: str, reason: str = "you revoked it") -> None:
     _save_all([x for x in all_connections() if x["id"] != conn_id])
     agent_config.on_revoke(conn_id)
     audit.log("consent_revoked", connection=conn_id, label=c["label"], records_deleted=had, reason=reason)
+
+
+# ---- passwords remembered for a source ------------------------------------------------------
+MAX_SAVED = 5
+
+
+def _saved_file(conn_id: str) -> Path:
+    return paths.OAUTH / f"src-{conn_id}.enc"
+
+
+def saved_options(conn_id: str) -> dict[str, list[str]]:
+    """Refresh options the person chose to remember for this source (for example a statement
+    password), encrypted like the Gmail sign-in and API keys. Never sent anywhere."""
+    f = _saved_file(conn_id)
+    try:
+        d = store.read(f) if f.exists() else {}
+    except Exception:
+        return {}
+    return {k: [str(x) for x in v] for k, v in d.items() if isinstance(v, list)}
+
+
+def saved_counts(conn_id: str) -> dict[str, int]:
+    """How many values are remembered per option: what the screens may show (never the values)."""
+    return {k: len(v) for k, v in saved_options(conn_id).items() if v}
+
+
+def forget_options(conn_id: str, reason: str = "you asked") -> bool:
+    f = _saved_file(conn_id)
+    if not f.exists():
+        return False
+    f.unlink()
+    audit.log("saved_passwords_forgotten", connection=conn_id, reason=reason)
+    return True
+
+
+def _with_saved(meta: dict, typed: dict, saved: dict) -> dict:
+    """What the connector gets: each option's typed value, else its first saved one, and in
+    options["_tries"][id] every value to try, typed first (a connector that tries them reports
+    which opened each file as "_worked": {id: [index]})."""
+    out, tries = dict(typed), {}
+    for o in meta.get("refresh_options", []):
+        i = o["id"]
+        cand = ([typed[i]] if typed.get(i) else []) + [x for x in saved.get(i, []) if x != typed.get(i)]
+        if cand:
+            out[i], tries[i] = cand[0], cand
+    if tries:
+        out["_tries"] = tries
+    return out
+
+
+def _remember(conn_id: str, meta: dict, typed: dict, ids: list[str], worked: dict, files: list[dict]) -> list[str]:
+    """Keep a typed value only once it has opened a file: a mistyped password is never saved."""
+    opts = {o["id"]: o for o in meta.get("refresh_options", []) if o.get("remember") and o.get("secret")}
+    saved, changed = saved_options(conn_id), []
+    for i in ids:
+        v = str(typed.get(i) or "")
+        if i not in opts or not v:
+            continue
+        ok = 0 in worked.get(i, set()) if i in worked else (
+            not saved.get(i) and any(f["status"] == "ok" for f in files))
+        if not ok:
+            continue
+        cur = [x for x in saved.get(i, []) if x != v]
+        saved[i] = ([v] + cur)[:MAX_SAVED] if opts[i].get("several") else [v]
+        changed.append(i)
+    if changed:
+        store.write(_saved_file(conn_id), saved)
+        audit.log("password_remembered", connection=conn_id, options=changed)     # never the value
+    return changed
 
 
 # ---- reading -----------------------------------------------------------------------------
@@ -245,10 +315,17 @@ def read_files(module, files: list[tuple[Path, str]], options: dict) -> tuple[di
         except Exception as e:
             report.append({"file": name, "status": "failed", "detail": str(e)[:300]})
             continue
+        warn = [str(w)[:300] for w in (got.pop("_warnings", None) or [])][:5]   # things the person should check
+        for oid, idx in (got.pop("_worked", None) or {}).items():             # which tried value opened it
+            out.setdefault("_worked", {}).setdefault(oid, set()).update(idx if isinstance(idx, list) else [idx])
         for k, v in got.items():
             out.setdefault(k, []).extend(v if isinstance(v, list) else [v])
-        report.append({"file": name, "status": "ok",
-                       "detail": ", ".join(f"{len(v)} {k}" for k, v in got.items() if k != "identifiers")})
+        row = {"file": name, "status": "ok",
+               "detail": ", ".join(f"{len(v)} {k}" for k, v in got.items() if k != "identifiers")}
+        if warn:
+            row["warnings"] = warn
+            row["detail"] += ". " + " ".join(warn)
+        report.append(row)
     return out, report
 
 
@@ -277,19 +354,25 @@ def _health(report: list[dict], recs: dict) -> tuple[str, str]:
         return "warning", "No files in this source's format were found."
     if failed:
         return "warning", f"{len(ok)} file(s) read; {len(failed)} couldn't be read."
+    warned = [w for r in ok for w in r.get("warnings", [])]
+    if warned:
+        return "warning", f"{len(ok)} file(s) read. " + " ".join(dict.fromkeys(warned))
     if n == 0:
         return "warning", "The files were read but held no records."
     return "ok", f"{len(ok)} file(s) read."
 
 
 def refresh(conn_id: str, options: dict | None = None, report=lambda m, f=None: None,
-            mcp_server=None, api_opts: dict | None = None) -> dict:
-    """Fetch a source again, replace its records, and let the agents that need them prepare."""
+            mcp_server=None, api_opts: dict | None = None, remember: list[str] | None = None) -> dict:
+    """Fetch a source again, replace its records, and let the agents that need them prepare.
+    `remember`: ids of typed refresh options to keep, encrypted on this PC, once they've worked."""
     c = get(conn_id)
     if not consent_live(c):
         from .authority import expired_consent
         raise ConnectionError_(expired_consent(c["label"], c["consent"]["expires"]))
     meta, module = packages.connector_module(c["connector"])
+    typed = {k: v for k, v in (options or {}).items() if not str(k).startswith("_")}
+    options = _with_saved(meta, typed, saved_options(conn_id))
     t0 = time.perf_counter()
     files, calls = [], []
     try:
@@ -320,6 +403,12 @@ def refresh(conn_id: str, options: dict | None = None, report=lambda m, f=None: 
         result, message, recs = "broken", str(e), None
     except Exception as e:                      # keep the old records; say what went wrong
         result, message, recs = "broken", f"{type(e).__name__}: {e}"[:300], None
+    if result == "broken" and files and not any(f["status"] == "ok" for f in files):
+        recs = None                             # every file failed (a mistyped password): keep the old records too
+        message += " The records from the last good read are kept."
+    worked = (recs or {}).pop("_worked", {}) if isinstance(recs, dict) else {}
+    if remember and _remember(conn_id, meta, typed, remember, worked, files):
+        message += " The password is remembered on this PC."
     keep = [t for t in meta["provides"]]
     skipped = {}
     if recs is not None:
@@ -362,21 +451,33 @@ def prepare_agents(types: set[str], report=lambda m, f=None: None) -> dict:
 
 
 # ---- sample data -------------------------------------------------------------------------
+def is_sample(c: dict) -> bool:
+    """A source made from a package's made-up sample (its folder is under samples/)."""
+    try:
+        return Path(c.get("config", {}).get("path", "")).resolve().is_relative_to(paths.SAMPLES.resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def add_sample(package_id: str, cid: str, agents: list[str] | None = None, report=lambda m, f=None: None) -> dict:
+    """Copy one connector's made-up sample to its own folder, add a source for it and read it.
+    `agents`: which agents it feeds (None: every agent that needs its data)."""
+    src = packages.sample_folders(package_id)[cid]
+    dest = paths.SAMPLES / package_id / src.name
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(src, dest)
+    for old in [c for c in all_connections() if c["connector"] == cid and c["config"].get("path") == str(dest)]:
+        revoke(old["id"], reason="replaced by fresh sample data")
+    conn = add(cid, {"path": str(dest)}, label=f"Sample: {packages.connectors()[cid]['name']}", expires_days=30,
+               purpose="Try the tool with made-up data.", agents=agents)
+    refresh(conn["id"], packages.sample_options(package_id).get(cid), report)
+    return get(conn["id"])
+
+
 def add_samples(package_id: str, report=lambda m, f=None: None) -> list[dict]:
-    """Copy a package's made-up sample files to their own folders and add a source for each."""
-    out = []
-    metas = packages.connectors()
-    for cid, src in packages.sample_folders(package_id).items():
-        dest = paths.SAMPLES / package_id / src.name
-        if dest.exists():
-            shutil.rmtree(dest)
-        shutil.copytree(src, dest)
-        for old in [c for c in all_connections() if c["connector"] == cid and c["config"].get("path") == str(dest)]:
-            revoke(old["id"], reason="replaced by fresh sample data")
-        conn = add(cid, {"path": str(dest)}, label=f"Sample: {metas[cid]['name']}", expires_days=30,
-                   purpose="Try the tool with made-up data.")
-        out.append(refresh(conn["id"], packages.sample_options(package_id).get(cid), report))
-    return out
+    """Add a source for each of a package's made-up samples and read them."""
+    return [add_sample(package_id, cid, report=report)["status"] for cid in packages.sample_folders(package_id)]
 
 
 def sample_records(package_id: str, options: dict | None = None) -> dict:

@@ -215,7 +215,7 @@ def test_binding_and_settings_endpoints(home):
 
     def post(path, body):
         c = http.client.HTTPConnection("127.0.0.1", httpd.server_port)
-        c.request("POST", path, body=json.dumps(body), headers={"Cookie": f"tg={server.TOKEN}", "Content-Type": "application/json"})
+        c.request("POST", path, body=json.dumps(body), headers={"Cookie": f"{server.COOKIE_NAME}={server.cookie_secret()}", "Content-Type": "application/json"})
         r = c.getresponse()
         return r.status, json.loads(r.read())
 

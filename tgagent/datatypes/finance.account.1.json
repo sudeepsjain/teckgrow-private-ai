@@ -1,8 +1,8 @@
 {
   "id": "finance.account/1",
   "key": "accounts",
-  "label": "Bank balances",
-  "description": "Balances of bank and broker cash accounts.",
+  "label": "Cash balances",
+  "description": "Money in your bank accounts and the cash in your broker account, one record per account.",
   "schema": {
     "type": "object",
     "required": [

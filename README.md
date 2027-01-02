@@ -212,10 +212,20 @@ including a look-alike sender that must never be opened.
 ## What protects your data
 
 - The model server listens on 127.0.0.1 only. llama-server requires a random API key.
-- The page requires a one-time token, a same-site cookie and a local Host header, so other
-  websites open in your browser can't reach it.
+- The page requires a same-site cookie and a local Host header, so other websites open in your
+  browser can't reach it. A browser gets the cookie by opening the private link the app prints
+  once; after that, `http://127.0.0.1:8781/` keeps working in that browser across refreshes,
+  bookmarks and restarts. The cookie's secret is kept encrypted in the data folder, and each copy
+  has its own. The port is fixed (set `ui_port` in config.json to change it). Starting the app
+  while it's already running just opens the running copy.
+- Starting with Windows is off unless you turn it on in Setup (or `tgagent ui --autostart on`).
+  It adds one shortcut to your own Startup folder, and turning it off deletes it.
 - Records, agents' own data, the chat, routines and MCP sign-ins are encrypted (Fernet / AES-GCM). The key is
   protected with Windows DPAPI, so it only opens for your Windows account on this PC.
+- A statement password is typed when you read the source and then forgotten, unless you tick
+  "Remember it on this PC" (0.5). It's then kept encrypted the same way, only after it has opened
+  a file, and deleted when you press Forget or remove the source. The screens show how many are
+  saved, never the password itself.
 - Folder sources read only the folder you chose (not its subfolders) and only the file pattern
   you consented to. MCP sources reach only their declared host, and only the read-only tools and
   argument values the package lists.
@@ -277,8 +287,12 @@ normally read files and run commands, so each is started for one answer with tho
   amount, a half). A figure that needs several steps is highlighted as unchecked even when it's
   right, so the check errs towards caution.
 - Each agent lets you correct only the fields its author listed as correctable.
-- Gmail is the only email service. The CAS connector still reads only the sample statement's
-  layout, so a real CAS arriving by email needs a parser for the real layout (planned).
+- Gmail is the only email service.
+- From finance-india 0.5, a real CAS is read with the open-source casparser library. It takes only
+  the original PDF from CAMS, KFintech, NSDL or CDSL: a copy printed to PDF again, one rebuilt by
+  another website, or an MF Central statement is refused. It is tested on made-up data in
+  casparser's own format, not yet on a real statement. A fund whose transactions don't add up to
+  the statement's unit balance is kept but marked to check.
 - Codex support is built from Codex's documentation and tested against a stand-in program; it
   hasn't been run against a real Codex install yet. Claude Code was tested live.
 - Claude Code still loads your plugins' names (their hooks, skills, commands and MCP servers are

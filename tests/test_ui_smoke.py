@@ -87,7 +87,7 @@ def test_agents_data_choose_and_settings(page):
 
     pg.goto(base + "#sources")
     pg.wait_for_selector("table.sources")
-    assert pg.locator("table.sources tr").count() == 1 + 5
+    assert pg.locator("table.sources tr").count() == 1 + 8      # the sample sources, tax documents included
 
 
 def test_gmail_setup_and_a_gmail_source(page, google, monkeypatch, tmp_path):
@@ -172,3 +172,87 @@ def test_kite_api_source_with_keys(page, monkeypatch):
         assert not any(p.startswith("/orders") for _, p in fake.log)
     finally:
         fake.stop()
+
+
+def test_a_fund_to_check_shows_on_the_check_screen(page, tmp_path, monkeypatch):
+    """A CAS fund that casparser says doesn't add up: kept, marked, and the source warns."""
+    casparser = pytest.importorskip("casparser")
+    import sys
+    from pypdf import PdfWriter
+    from tgagent import connections
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "teckgrow-agents" / "tests"))
+    from test_cas_real import _mf_statement                 # made-up data in casparser's own models
+    w = ["'Example Nifty 50 Index Fund - Direct Growth' [EX001]: closing unit balance mismatch"]
+    monkeypatch.setattr(casparser, "read_cas_pdf", lambda path, password, **k: _mf_statement(w))
+    d = tmp_path / "real-cas"
+    d.mkdir()
+    pdf = PdfWriter()
+    pdf.add_blank_page(200, 200)
+    pdf.encrypt("x")
+    with (d / "statement.pdf").open("wb") as f:
+        pdf.write(f)
+    c = connections.add("cas-pdf", {"path": str(d), "pattern": "*.pdf"}, expires_days=30)
+    r = connections.refresh(c["id"], {"password": "x"})
+    assert r["result"] == "warning" and "marked to check" in r["message"]
+    pg = page
+    base = pg.url.split("#")[0]
+    pg.goto(base + "#agent/portfolio/check")
+    row = pg.locator("#drawer tr").filter(has_text="Example Nifty 50 Index Fund")
+    row.wait_for()
+    assert "check against the statement" in row.text_content()
+    assert "1 holding(s) don't add up" in pg.locator("#drawer").text_content()
+    row.scroll_into_view_if_needed()
+    pg.screenshot(path=str(pg.shots / "check-flagged.png"), full_page=False)
+
+
+def test_remember_the_statement_password(page):
+    """Type the CAS password once, tick Remember, read; next time the box can stay empty; Forget."""
+    pg = page
+    base = pg.url.split("#")[0]
+    pg.goto(base + "#sources")
+    pg.wait_for_selector("table.sources")
+    pg.locator("table.sources tr").filter(has_text="Investment statement (CAS PDF)").first.locator("button:has-text('Manage')").click()
+    pg.wait_for_selector("#drawer input[type=password]")
+    assert "PAN in capitals" in pg.locator("#drawer").text_content()
+    pg.fill("#drawer input[type=password]", "WRONG1234X")
+    pg.check("#drawer input[data-rem]")
+    pg.click("#drawer button:has-text('Read now')")
+    pg.wait_for_selector("#drawer .badge.fail")
+    assert "saved on this PC" not in pg.locator("#drawer").text_content()      # a wrong password isn't kept
+    pg.fill("#drawer input[type=password]", "ABCPN1234K")
+    pg.check("#drawer input[data-rem]")
+    pg.click("#drawer button:has-text('Read now')")
+    pg.wait_for_selector("#drawer p.msg:has-text('1 saved on this PC')")
+    assert pg.get_attribute("#drawer input[type=password]", "placeholder") == "Leave empty to use the saved one"
+    pg.screenshot(path=str(pg.shots / "remember-password.png"), full_page=False)
+    pg.click("#drawer button:has-text('Read now')")                             # nothing typed: the saved one
+    pg.wait_for_selector("#drawer p.msg:has-text('1 file(s) read')")
+    pg.click("#drawer button:has-text('Forget it')")
+    pg.wait_for_selector("#drawer p.msg:has-text('1 saved on this PC')", state="detached")
+    assert pg.get_attribute("#drawer input[type=password]", "placeholder") is None
+
+
+def test_data_tab_checks_loading_and_switches_to_sample_data(page, monkeypatch):
+    """Each kind of data says whether it loaded correctly; Sample data can be switched on per kind;
+    the agent card's Check data verifies before showing the data."""
+    from tgagent import connections
+    monkeypatch.setattr(connections, "prepare_agents", lambda types, report=None: {})     # no model needed
+    pg = page
+    base = pg.url.split("#")[0]
+    pg.goto(base + "#agent/portfolio/data")
+    pg.wait_for_selector(".slot .verdict")
+    assert pg.locator(".slot").filter(has_text="Holdings").locator(".verdict").text_content().strip().endswith("Loaded correctly")
+    pg.check("#sample-portfolio-holdings")
+    pg.wait_for_selector(".slot:has-text('Holdings') .verdict:has-text('Sample loaded correctly')")
+    assert pg.is_checked("#sample-portfolio-holdings")
+    pg.screenshot(path=str(pg.shots / "data-tab-sample.png"), full_page=True)
+    pg.goto(base + "#agents")
+    pg.locator(".agent-card, .card").filter(has_text="Portfolio").first.locator("button:has-text('Check data')").click()
+    pg.wait_for_selector("#drawer .verify")
+    text = pg.locator("#drawer .verify").text_content()
+    assert "sample loaded correctly (5 holdings, as expected)" in text and "sample loaded correctly (6 holdings" in text
+    pg.screenshot(path=str(pg.shots / "check-verify.png"), full_page=False)
+    pg.click("#drawer button[aria-label='Close'], #drawer .close")
+    pg.goto(base + "#agent/portfolio/data")
+    pg.uncheck("#sample-portfolio-holdings")
+    pg.wait_for_selector(".slot:has-text('Holdings') .verdict:has-text('Loaded correctly')")

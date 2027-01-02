@@ -1,12 +1,18 @@
 """TeckGrow Private AI in your browser, served on 127.0.0.1 only: setup, then the chat, your agents
 and your routines. A scheduler thread runs routines while this server is up.
 
-Opening the page needs a one-time token in the URL, which the server swaps for a
-same-site cookie (after that the plain address works in that browser until the server stops). Every API call must carry that cookie and a Host header naming this
-machine, so other websites open in your browser can't reach the tool.
+It listens on a fixed port (8781 unless config.json's ui_port says otherwise), so the address
+stays the same. A browser running under your own Windows account gets in by opening the address (checked with
+ui/peer.py); any other browser or account needs the private link the app prints (a one-time token
+in the URL). Either way the server sets a same-site cookie. That cookie holds this
+copy's own secret, kept encrypted in keys/, so refreshing, a bookmark and reopening after a restart
+keep working in that browser. Every API call must carry the cookie and a Host header naming this
+machine, so other websites open in your browser can't reach the tool. Starting the app while this
+copy already runs just opens the running one.
 """
 from __future__ import annotations
 
+import functools
 import json
 import mimetypes
 import os
@@ -23,14 +29,40 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .. import (__version__, agent_config, api_link, audit, chat, connections, corrections, datatypes, gmail, hardware, llm, mcp_link,
-               packages, paths, pipeline, plan, providers, routines, runtime, selftest, slm, snapshot)
+from .. import (__version__, agent_config, api_link, audit, autostart, chat, connections, corrections, datatypes, gmail, hardware, llm, mcp_link,
+               packages, paths, pipeline, plan, providers, routines, runtime, selftest, slm, snapshot, store, verify)
 from ..artifacts import MODELS, RUNTIMES
 
 STATIC = Path(__file__).resolve().parent / "static"
 for _ext, _type in ((".woff2", "font/woff2"), (".svg", "image/svg+xml"), (".js", "text/javascript")):
     mimetypes.add_type(_type, _ext)       # the Windows registry can map these wrongly
-TOKEN = secrets.token_urlsafe(24)
+TOKEN = secrets.token_urlsafe(24)          # this run's private link
+DEFAULT_PORT = 8781                         # the model server uses 8780
+COOKIE_NAME = "tg"                          # serve() makes it tg<port>: browsers share cookies across ports
+COOKIE_DAYS = 180
+_COOKIE: list[str] = []
+PORT: list[int] = []
+
+
+def cookie_secret() -> str:
+    """This copy's lasting browser sign-in, kept encrypted with the DPAPI-protected store key."""
+    if not _COOKIE:
+        f = paths.KEYS / "ui-cookie.enc"
+        try:
+            v = store.read(f)["cookie"] if f.exists() else ""
+        except Exception:
+            v = ""
+        if not v:
+            v = secrets.token_urlsafe(32)
+            store.write(f, {"cookie": v})
+        _COOKIE.append(v)
+    return _COOKIE[0]
+
+
+def home_id() -> str:
+    """Which copy this is, without saying where its data lives."""
+    import hashlib
+    return hashlib.sha256(str(paths.HOME.resolve()).lower().encode()).hexdigest()[:12]
 JOBS: dict[str, dict] = {}
 AGENTS_PAGE = "https://github.com/sudeepsjain/teckgrow-agents"   # where packages are published
 LOCK = threading.Lock()          # one model-heavy job at a time
@@ -94,8 +126,13 @@ def do_samples(pid, report):
     return connections.add_samples(pid, report)
 
 
-def do_refresh(conn_id, options, report):
-    return connections.refresh(conn_id, options, report)
+def do_sample(agent_id, rtype, on, report):
+    report("Loading the sample data…" if on else "Switching to your own sources…")
+    return verify.set_sample(agent_id, rtype, on, report)
+
+
+def do_refresh(conn_id, options, report, remember=None):
+    return connections.refresh(conn_id, options, report, remember=remember)
 
 
 def do_ask(question, agent_id, report):
@@ -211,6 +248,9 @@ def _agent_state(aid: str, m: dict, conns: list[dict], live: list[dict], conn_me
         slots.append({**s, "binding": pick, "connectors": providers, "offered": offered,
                       "sources": [c for c in offered if pick == agent_config.ALL or c in pick],
                       "counts": counts})
+        fed = [c for c in conns if c["id"] in slots[-1]["sources"]]
+        slots[-1]["sample"] = bool(fed) and all(connections.is_sample(c) for c in fed)
+        slots[-1]["sample_available"] = bool(verify.sample_connectors(t))
     feeds = sorted({c for s in slots for c in s["sources"]})
     return {"id": aid, "name": m["name"], "package": m["package"], "needs": m["needs"],
             "description": m["description"], "examples": a.examples, "ready": ready, "status": status,
@@ -241,6 +281,7 @@ def state() -> dict:
         c["feeds"] = [a["id"] for a in agents if c["id"] in a["sources"]]
         c["provides"] = [t for t in (conn_meta.get(c["connector"]) or {}).get("provides", []) if t != "identifiers"]
         c["transport"] = connections.transport(c)
+        c["saved"] = connections.saved_counts(c["id"])          # how many remembered, never the values
     pkgs = [{"id": pid, "name": m["name"], "version": m["version"], "author": m.get("author"),
              "description": m["description"], "agents": [a["id"] for a in m.get("agents", [])],
              "connectors": m.get("connectors", []), "permissions": m.get("permissions", {}),
@@ -257,6 +298,7 @@ def state() -> dict:
         "runtime_installed": bool(p and runtime.find_exe(p["runtime"])),
         "model_installed": bool(p and (p["runtime"] == "flm" or runtime.model_path(p["model"]).exists())),
         "running": bool(p) and runtime.is_running(cfg),
+        "autostart": autostart.status(), "ui_port": PORT[0] if PORT else None,
         "selftest": selftest.last(),
         "setup_done": setup_done(cfg),
         "packages": pkgs,
@@ -289,7 +331,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def _authed(self) -> bool:
         cookies = dict(c.strip().split("=", 1) for c in (self.headers.get("Cookie") or "").split(";") if "=" in c)
-        return self._host_ok() and secrets.compare_digest(cookies.get("tg", ""), TOKEN)
+        return self._host_ok() and secrets.compare_digest(cookies.get(COOKIE_NAME, ""), cookie_secret())
+
+    def _own_browser(self) -> bool:
+        """Opened by you (typed, a bookmark, a click inside the app) in a program of your own Windows
+        account. Another site sending the browser here doesn't count; another account never does."""
+        from . import peer
+        if (self.headers.get("Sec-Fetch-Site") or "none") not in ("none", "same-origin"):
+            return False
+        return peer.same_user(self.client_address[1], self.server.server_address[1])
+
+    def _sign_in_cookie(self) -> dict:
+        return {"Set-Cookie": f"{COOKIE_NAME}={cookie_secret()}; HttpOnly; SameSite=Strict; "
+                              f"Path=/; Max-Age={COOKIE_DAYS * 86400}"}
 
     def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None):
         self.send_response(code)
@@ -314,16 +368,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, b"Forbidden", "text/plain")
         if u.path == "/":
             t = parse_qs(u.query).get("t", [""])[0]
-            if t and secrets.compare_digest(t, TOKEN):
-                return self._send(303, b"", "text/plain", {
-                    "Location": "/app", "Set-Cookie": f"tg={TOKEN}; HttpOnly; SameSite=Strict; Path=/"})
-            if self._authed():                      # opened before in this browser, while this run is up
+            if t and secrets.compare_digest(t, TOKEN) or not self._authed() and self._own_browser():
+                return self._send(303, b"", "text/plain", {"Location": "/app", **self._sign_in_cookie()})
+            if self._authed():                      # opened before in this browser: refresh, bookmark, after a restart
                 return self._send(303, b"", "text/plain", {"Location": "/app"})
             return self._send(403, (STATIC / "locked.html").read_bytes(), "text/html; charset=utf-8")
         if u.path == "/app":
-            if not self._authed():
-                return self._send(403, (STATIC / "locked.html").read_bytes(), "text/html; charset=utf-8")
-            return self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
+            if self._authed():
+                return self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
+            if self._own_browser():
+                return self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8",
+                                  self._sign_in_cookie())
+            return self._send(403, (STATIC / "locked.html").read_bytes(), "text/html; charset=utf-8")
+        if u.path == "/api/hello":                   # lets a second start find this copy; no data
+            return self._json({"app": "teckgrow-private-ai", "copy": home_id()})
         if u.path.startswith("/static/"):
             f = (STATIC / u.path[len("/static/"):]).resolve()
             if STATIC not in f.parents or not f.is_file():
@@ -437,6 +495,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "Choose sources you have added."}, 400)
                 agent_config.set_binding(agent, rtype, srcs if srcs == agent_config.ALL else [str(x) for x in srcs])
                 return self._json({"ok": True})
+            if p == "/api/agents/verify":
+                if aid not in packages.agents_meta():
+                    return self._json({"error": "No such agent."}, 404)
+                return self._json(verify.agent(aid))
+            if p == "/api/agents/sample":
+                return self._json({"job": job(do_sample, aid, str(body.get("type", "")), bool(body.get("on")))})
             if p == "/api/agents/settings":
                 m = packages.agents_meta().get(aid)
                 if not m:
@@ -446,8 +510,13 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self._json({"error": str(e)}, 400)
             if p == "/api/sources/refresh":
-                opts = {k: str(v) for k, v in (body.get("options") or {}).items() if v}
-                return self._json({"job": job(do_refresh, aid, opts)})
+                opts = {k: str(v) for k, v in (body.get("options") or {}).items() if v and not str(k).startswith("_")}
+                remember = [str(x) for x in (body.get("remember") or [])][:10]
+                return self._json({"job": job(functools.partial(do_refresh, remember=remember), aid, opts)})
+            if p == "/api/autostart":
+                return self._json(autostart.enable() if body.get("on") else autostart.disable())
+            if p == "/api/sources/forget-saved":
+                return self._json({"forgotten": connections.forget_options(aid)})
             if p == "/api/sources/renew":
                 return self._json(connections.renew(aid, int(body.get("days") or 90)))
             if p == "/api/sources/revoke":
@@ -533,11 +602,55 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"error": "not found"}, 404)
 
 
-def serve(port: int = 0, open_browser: bool = True) -> None:
+class Server(ThreadingHTTPServer):
+    """One program per port. Python's default lets Windows bind a port another program is already
+    listening on, which would split requests between them."""
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        import socket
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def _running_copy(port: int) -> bool:
+    """Is this same copy already serving on that port?"""
+    import httpx
+    try:
+        r = httpx.get(f"http://127.0.0.1:{port}/api/hello", timeout=httpx.Timeout(2, connect=0.5))
+        return r.status_code == 200 and r.json().get("copy") == home_id()
+    except Exception:
+        return False
+
+
+def serve(port: int | None = None, open_browser: bool = True) -> None:
+    global COOKIE_NAME
     paths.ensure()
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    cfg = paths.load()
+    want = int(port or cfg.get("ui_port") or DEFAULT_PORT)
+    link_file = paths.HOME / "ui-link.txt"          # the running copy's private link, for a second start
+    if _running_copy(want):
+        url = link_file.read_text(encoding="utf-8").strip() if link_file.exists() else f"http://127.0.0.1:{want}/"
+        print(f"TeckGrow Private AI is already running at http://127.0.0.1:{want}/ . Opening it.")
+        if open_browser:
+            webbrowser.open(url)
+        return
+    try:
+        httpd = Server(("127.0.0.1", want), Handler)
+    except OSError:
+        httpd = Server(("127.0.0.1", 0), Handler)
+        print(f"Port {want} is used by another program, so this run uses {httpd.server_port}. "
+              "Set another ui_port in config.json to keep one address.")
+    COOKIE_NAME = f"tg{httpd.server_port}"
+    PORT[:] = [httpd.server_port]
+    cookie_secret()
     url = f"http://127.0.0.1:{httpd.server_port}/?t={TOKEN}"
-    print(f"TeckGrow Private AI is running at:\n  {url}\nKeep this window open. Press Ctrl+C to stop.")
+    link_file.write_text(url, encoding="utf-8")
+    print(f"TeckGrow Private AI is running at:\n  {url}\n"
+          f"In a browser where you've opened it once, http://127.0.0.1:{httpd.server_port}/ works too.\n"
+          "Keep this window open. Press Ctrl+C to stop.")
     stop = threading.Event()
     threading.Thread(target=scheduler, args=(stop,), daemon=True).start()
     cfg = paths.load()
@@ -552,3 +665,4 @@ def serve(port: int = 0, open_browser: bool = True) -> None:
         print("\nStopped.")
     finally:
         stop.set()
+        link_file.unlink(missing_ok=True)

@@ -209,8 +209,22 @@ Order chosen on 2 Jan 2027: Gmail first, then the API transport.
   read; its code gets only a checked `get()`. Keys are typed into Add a source and stored
   encrypted (DPAPI store key, as above). finance-india 0.5.0 adds "Zerodha Kite (Kite Connect
   API)" next to the MCP connector; both share `kite_rows.py`, so they bring in the same records.
+- **Real CAS statements: built on casparser 1.5.1 (MIT), tested on made-up data only.** finance-india
+  0.5.0 requires `casparser>=1.5.1,<2` and reads CAMS/KFintech statements (schemes, SIP purchases)
+  and NSDL/CDSL demat statements (shares, funds, bonds, NPS). casparser refuses any PDF that isn't
+  the issuer's original, so no made-up PDF can test it: `tests/test_cas_real.py` in the agents repo
+  gives the connector made-up data in casparser's own models, and checks that the real casparser
+  turns down the made-up sample (which the sample reader, `cas_sample.py`, then reads). Schemes that
+  casparser says don't reconcile are kept with a `check` note (new optional field in
+  `finance.holding/1`); a connector can also return `_warnings`, which core 0.5 shows with the
+  source's status.
+- **Remembered statement passwords (core 0.5):** a secret refresh option marked `remember` can be
+  kept encrypted per source (`oauth/src-<id>.enc`, DPAPI store key), only once it has opened a
+  file; `several` keeps up to five, tried in turn (the connector gets `_tries` and reports
+  `_worked`). Deleted by Forget or when the source is removed. The CAS connector uses it: NSDL and
+  CDSL open with the PAN, CAMS and KFintech with the password chosen on their request form.
 - **Not done yet:** a sign-in to a real Gmail inbox or a real Kite Connect app (both need your own
-  app), a parser for the real CAS layout (the connector reads the sample layout only), and 2.4.
+  app), reading a real CAS on your PC, and 2.4.
 
 ## Phase 3: developer kit (v0.6, ~2 weeks)
 

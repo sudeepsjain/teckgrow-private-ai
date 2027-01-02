@@ -73,6 +73,9 @@ def _main(argv=None) -> int:
     so.add_argument("--label")
     so.add_argument("--days", type=int, default=90, help="how long the consent lasts: 30, 90 or 365")
     so.add_argument("--yes", action="store_true", help="give consent without the prompt")
+    so.add_argument("--remember", action="store_true",
+                    help="refresh: keep the password you type, encrypted on this PC, once it opens a file")
+    so.add_argument("--forget-saved", action="store_true", help="refresh: forget this source's saved passwords first")
     q = sub.add_parser("ask", help="ask a question; the orchestrator picks the agent")
     q.add_argument("question")
     q.add_argument("--agent", help="ask one agent only")
@@ -92,8 +95,9 @@ def _main(argv=None) -> int:
     au.add_argument("-n", type=int, default=30)
     sub.add_parser("config", help="show the settings")
     u = sub.add_parser("ui", help="open TeckGrow Private AI in your browser")
-    u.add_argument("--port", type=int, default=0)
+    u.add_argument("--port", type=int, default=None, help="default: ui_port in config.json, else 8781")
     u.add_argument("--no-browser", action="store_true")
+    u.add_argument("--autostart", choices=["on", "off"], help="start the app when you sign in to Windows, or stop doing so")
     args = ap.parse_args(argv)
     paths.ensure()
 
@@ -255,13 +259,18 @@ def _main(argv=None) -> int:
         elif args.action == "refresh":
             c = connections.get(args.id)
             meta = packages.connectors()[c["connector"]]
+            if args.forget_saved and connections.forget_options(args.id):
+                print("Saved passwords forgotten.")
+            saved = connections.saved_counts(args.id)
             opts = {}
             for o in meta.get("refresh_options", []):
                 import getpass
-                v = getpass.getpass(o["label"] + ": ") if o.get("secret") else input(o["label"] + ": ")
+                hint = f" (Enter to use the {saved[o['id']]} saved)" if saved.get(o["id"]) else ""
+                v = getpass.getpass(o["label"] + hint + ": ") if o.get("secret") else input(o["label"] + ": ")
                 if v:
                     opts[o["id"]] = v
-            r = connections.refresh(args.id, opts, _report)
+            keep = [o["id"] for o in meta.get("refresh_options", []) if args.remember and opts.get(o["id"])]
+            r = connections.refresh(args.id, opts, _report, remember=keep)
             print(f"{r['result']}: {r['message']}")
             for f in r.get("files", []):
                 print(f"  {f['status']:<8} {f['file']}  {f['detail']}")
@@ -338,6 +347,11 @@ def _main(argv=None) -> int:
         cfg.pop("api_key", None)
         _print(cfg)
     elif args.cmd == "ui":
+        if args.autostart:
+            from . import autostart
+            st = autostart.enable() if args.autostart == "on" else autostart.disable()
+            print("The app starts when you sign in to Windows." if st["on"] else "The app doesn't start by itself.")
+            return 0
         from .ui.server import serve
         serve(args.port, open_browser=not args.no_browser)
     return 0

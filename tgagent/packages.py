@@ -75,6 +75,7 @@ def validate(m: dict) -> list[str]:
         if c.get("kind") not in KINDS:
             errs.append(f"{where}: kind must be one of {KINDS}")
         errs += [f"{where}: bad record type {t!r}" for t in c.get("provides", []) if not _type_ok(t, m)]
+        errs += _check_refresh_options(c.get("refresh_options", []), where)
         if "email" in c:
             errs += _check_email(c["email"], c.get("kind"), where)
         if c.get("kind") == "api":
@@ -115,9 +116,41 @@ def validate(m: dict) -> list[str]:
         errs += datatypes.validate_package_types(m["types"])
     if _is_v2(m) and _ver(m.get("min_core") or "0") < _ver(V2):
         errs.append(f"uses manifest v2 (needs with purposes, settings or types), so min_core must be {V2} or later")
+    smp = m.get("sample") or {}
+    exp = smp.get("expect", {})
+    if not isinstance(exp, dict):
+        errs.append('sample.expect must map connector ids to {"type": count}')
+    else:
+        for cid, want in exp.items():
+            if cid not in (smp.get("folders") or {}):
+                errs.append(f"sample.expect: {cid!r} has no sample folder")
+            elif not isinstance(want, dict) or not all(isinstance(n, int) and n >= 0 for n in want.values()):
+                errs.append(f'sample.expect.{cid}: give {{"type": count}} with whole numbers')
     for r in m.get("requires", []):
         if not re.match(r"^[A-Za-z0-9_.\-]+(\[[A-Za-z0-9_,\-]+\])?([<>=!~]=?[\w.*]+)?(,[<>=!~]=?[\w.*]+)*$", r):
             errs.append(f"unusual requirement: {r!r}")
+    return errs
+
+
+def _check_refresh_options(opts, where: str) -> list[str]:
+    """Values the person types each time they read a source. A secret one can offer to be
+    remembered on this PC ("remember"), and keep several values to try in turn ("several")."""
+    if not isinstance(opts, list):
+        return [f"{where}: refresh_options must be a list"]
+    errs, seen = [], set()
+    for o in opts:
+        if not isinstance(o, dict) or not o.get("id") or not o.get("label"):
+            errs.append(f"{where}: each refresh option needs an id and a label")
+            continue
+        if not re.match(r"^[a-z][a-z0-9_]{0,31}$", str(o["id"])) or o["id"] in seen:
+            errs.append(f"{where}: refresh option id {o['id']!r} must be short, lower case and unique")
+        seen.add(o["id"])
+        if o.get("remember") and not o.get("secret"):
+            errs.append(f"{where}: only a secret refresh option can be remembered")
+        if o.get("several") and not o.get("remember"):
+            errs.append(f"{where}: \"several\" needs \"remember\"")
+        if "help" in o and not isinstance(o["help"], str):
+            errs.append(f"{where}: refresh option help must be text")
     return errs
 
 

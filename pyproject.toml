@@ -13,7 +13,8 @@ dependencies = [
 
 [project.optional-dependencies]
 cloud = ["anthropic>=1.0"]
-dev = ["pytest>=8"]
+# casparser: the tests read the sample CAS through finance-india, which requires it
+dev = ["pytest>=8", "casparser>=1.5.1,<2"]
 
 [project.scripts]
 tgagent = "tgagent.__main__:main"
@@ -27,3 +28,4 @@ include = ["tgagent*"]
 
 [tool.setuptools.package-data]
 "tgagent.ui" = ["static/*", "static/fonts/*"]
+"tgagent.datatypes" = ["*.json"]

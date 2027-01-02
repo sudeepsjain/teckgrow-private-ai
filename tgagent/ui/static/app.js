@@ -255,10 +255,25 @@ function renderSettings() {
     list, out,
     h("p", { class: "msg", text: "Claude Code and Codex can normally read files and run commands. Here they run with their file, shell, web and MCP tools turned off, in an empty folder, without your own instruction or memory files; if one tries to use a tool anyway, it is stopped and its answer thrown away. This tool reads your files itself and passes on only the masked text." }),
     h("p", { class: "msg", text: "Your data, chat and routines are in " + S.home + ", encrypted for your Windows account." }),
-    gmailCard());
+    thisPcCard(), gmailCard());
   api("/api/providers", {}).then(({ providers }) => {
     list.replaceChildren(...providers.map((p) => providerRow(p, out)));
   }).catch((e) => { list.replaceChildren(); error(list, e); });
+}
+
+function thisPcCard() {
+  const a = S.autostart || {}, out = h("div");
+  const addr = S.ui_port ? `http://127.0.0.1:${S.ui_port}/` : location.origin + "/";
+  return h("div", { class: "card form", id: "pc-card" }, h("h2", { text: "Opening the app" }),
+    h("p", { class: "msg" }, "Its address stays ", h("code", { text: addr }), ". In this browser it keeps working after a refresh, from a bookmark, and after you restart the computer, as long as the app is running. Another browser needs the private link from the app's window once."),
+    a.supported ? h("label", { class: "switch" }, h("input", { type: "checkbox", id: "autostart", checked: a.on ? true : null, onchange: async (e) => {
+      out.replaceChildren();
+      try { await api("/api/autostart", { on: e.target.checked }); await refresh();
+        toast(e.target.checked ? "The app will start, minimised, when you sign in to Windows." : "The app won't start by itself any more."); }
+      catch (err) { e.target.checked = !e.target.checked; error(out, err); } } }),
+      "Start the app when I sign in to Windows (minimised; it also starts the model)") : null,
+    a.supported ? h("p", { class: "msg", text: "This adds one shortcut to your own Startup folder, and turning it off deletes it. Nothing else in Windows changes." }) : null,
+    out);
 }
 
 function gmailCard() {
@@ -879,13 +894,21 @@ function agentOverview(a, pkg, body) {
 
 function fact(k, v, s) { return h("div", { class: "fact" }, h("small", { text: k }), h("b", { text: v }), h("span", { class: "msg", text: s })); }
 
+const VKIND = { ok: "ok", warning: "warn", problem: "no", empty: "ask" };
+
 function agentData(a, pkg, body) {
   const anyRequired = a.slots.some((s) => s.required);
-  const rows = a.slots.map((s) => slotRow(a, s));
+  const rows = h("div", { class: "card flush slots" }, a.slots.map((s) => slotRow(a, s)));
+  const verdict = h("div", { class: "msg", text: "Checking that the data loaded correctly…" });
+  api("/api/agents/verify", { id: a.id }).then((v) => {
+    const by = Object.fromEntries(v.types.map((t) => [t.type, t]));
+    rows.replaceChildren(...a.slots.map((s) => slotRow(a, s, by[s.type])));
+    verdict.replaceChildren(perm(VKIND[v.state], v.summary));
+  }).catch((e) => verdict.replaceChildren(h("span", { class: "msg", text: "Couldn't check the data: " + e.message })));
   const right = h("div", { class: "side-cards" },
-    h("div", { class: "card" }, h("h2", { text: "Before you rely on it" }),
+    h("div", { class: "card" }, h("h2", { text: "Before you rely on it" }), verdict,
       h("p", { class: "msg", text: a.snapshot ? a.snapshot.text : "Connect its data first, then look at what it sees." }),
-      h("button", { class: "secondary sm", disabled: !a.ready || null, onclick: () => checkDrawer(a) }, "Check the data")),
+      h("button", { class: "secondary sm", onclick: () => checkDrawer(a) }, "Check the data")),
     h("div", { class: "card" }, h("h2", { text: "What it may do" }),
       perm("ok", "Reads only " + TYPE_TEXT(a.needs).toLowerCase() + ", from the sources on the left"),
       a.network === "none" ? perm("ok", "Declares no internet use of its own") : perm("ask", "May reach " + a.network.join(", ")),
@@ -896,24 +919,42 @@ function agentData(a, pkg, body) {
     h("div", { class: "two" },
       h("div", {},
         anyRequired ? null : h("p", { class: "msg", text: `${a.name} needs at least one of these.` }),
-        h("div", { class: "card flush slots" }, rows),
+        rows,
         pkg.has_sample && !S.sources.length ? h("p", { class: "msg" }, "No data of your own yet? ",
           h("button", { class: "link", disabled: !S.running, onclick: () => addSamples(pkg, body) }, "Try it with made-up sample data")) : null),
       right));
 }
 
 function perm(kind, text) {
-  const sym = { ok: "✓", ask: "?", no: "✕" }[kind];
+  const sym = { ok: "✓", ask: "?", no: "✕", warn: "!" }[kind];
   return h("div", { class: "perm" }, h("i", { class: kind, "aria-hidden": "true", text: sym }), h("span", { text }));
 }
 
-function slotRow(a, s) {
+function slotVerdict(v) {
+  if (!v || v.state === "empty") return null;
+  const first = v.checks.find((c) => c.state === v.state) || v.checks[0];
+  const text = v.state === "ok" ? (v.sample ? "Sample loaded correctly" : "Loaded correctly") : first.text;
+  return h("div", { class: "verdict " + v.state }, perm(VKIND[v.state], text));
+}
+
+async function setSample(a, s, on, where) {
+  try {
+    await runJob("/api/agents/sample", { id: a.id, type: s.type, on }, where);
+    toast(on ? `${a.name} now uses made-up sample data for ${typeLabel(s.type).toLowerCase()}.`
+             : `${a.name} now uses only your own sources for ${typeLabel(s.type).toLowerCase()}.`);
+    await refresh();
+  } catch (e) { error(where, e); }
+}
+
+function slotRow(a, s, v) {
   const label = typeLabel(s.type);
   const srcs = s.sources.map(srcById).filter(Boolean);
+  const out = h("div");
   return h("div", { class: "slot" },
     h("div", { class: "what" },
       h("h3", {}, label, " ", s.required === true ? pill("required", "p-idle") : s.required === false ? pill("optional", "p-idle") : null),
-      h("p", { text: s.purpose || (S.types[s.type] || {}).description || "" })),
+      h("p", { text: s.purpose || (S.types[s.type] || {}).description || "" }),
+      slotVerdict(v), out),
     h("div", { class: "srcs" },
       srcs.length ? srcs.map((c) => {
         const n = s.counts[c.id] || 0;
@@ -926,6 +967,9 @@ function slotRow(a, s) {
       }) : h("div", { class: "msg", text: "Not connected." + (s.required ? " Needed before it can answer." : " Answers work without it.") }),
       Array.isArray(s.binding) ? h("div", { class: "msg", text: "Only the sources you chose." }) : null),
     h("div", { class: "slot-act" },
+      s.sample_available ? h("label", { class: "switch sample-switch", title: "Use the package's made-up sample data for this, instead of your own sources" },
+        h("input", { type: "checkbox", id: `sample-${a.id}-${s.type}`, checked: s.sample ? true : null,
+          onchange: (e) => setSample(a, s, e.target.checked, out) }), "Sample data") : null,
       h("button", { class: "secondary sm", onclick: () => addSourceDrawer({ type: s.type }) }, "+ Add source"),
       s.offered.length ? h("button", { class: "link", onclick: () => chooseDrawer(a, s) }, "Choose") : null));
 }
@@ -972,12 +1016,28 @@ async function agentActivity(a, pkg, body) {
     : h("p", { class: "msg", text: "Nothing yet: answers, checks and reads of its sources appear here." }));
 }
 
+function verifyView(v) {
+  return h("div", { class: "verify" },
+    h("div", { class: "verify-head " + v.state }, perm(VKIND[v.state], v.summary)),
+    v.types.filter((t) => t.state !== "empty").map((t) => h("div", { class: "vt" },
+      h("h4", {}, t.label, t.sample ? " · sample data" : ""),
+      t.checks.map((c) => perm(VKIND[c.state], c.text)))),
+    v.types.some((t) => t.state === "empty") ? h("p", { class: "msg", text: "Not connected (optional): " +
+      v.types.filter((t) => t.state === "empty").map((t) => t.label.toLowerCase()).join(", ") + "." }) : null);
+}
+
 function checkDrawer(a) {
+  const ver = h("div", { class: "msg", text: "Checking that the data loaded correctly…" });
   const body = h("div");
   openDrawer(`Check what ${a.name} sees`, h("div", {},
+    h("h3", { class: "sec", text: "Did the data load correctly?" }), ver,
+    h("h3", { class: "sec", text: "The data itself" }),
     h("p", { class: "msg", text: "Correct anything that's wrong, leave out anything that isn't yours, then confirm it matches reality. Corrections are kept separately and can each be undone; your files aren't changed." }),
     body), { wide: true, onClose: refresh });
-  loadCheck(a.id, body);
+  api("/api/agents/verify", { id: a.id }).then((v) => ver.replaceWith(verifyView(v)))
+    .catch((e) => { ver.replaceChildren(); error(ver, e); });
+  if (a.ready) loadCheck(a.id, body);
+  else body.replaceChildren(h("p", { class: "msg", text: `${a.name} can't answer until its required data is connected.` }));
 }
 
 function chooseDrawer(a, s) {
@@ -1045,9 +1105,20 @@ function sourceDetail(c) {
   const meta = S.connectors[c.connector] || { name: c.connector, refresh_options: [] };
   const out = h("div");
   const opts = h("div");
-  for (const o of meta.refresh_options || []) opts.append(h("label", { for: "opt-" + c.id + o.id, text: o.label }), h("input", { id: "opt-" + c.id + o.id, "data-opt": o.id, type: o.secret ? "password" : "text", autocomplete: "off" }));
   const st = c.status || {};
   const reopen = async () => { await refresh(); const fresh = srcById(c.id); if (fresh && !$("drawer").hidden) openDrawer(fresh.label, sourceDetail(fresh)); };
+  for (const o of meta.refresh_options || []) {
+    const n = (c.saved || {})[o.id] || 0;
+    opts.append(h("label", { for: "opt-" + c.id + o.id, text: o.label }),
+      h("input", { id: "opt-" + c.id + o.id, "data-opt": o.id, type: o.secret ? "password" : "text", autocomplete: "off",
+        placeholder: n ? (n === 1 ? "Leave empty to use the saved one" : `Leave empty to try the ${n} saved ones`) : null }));
+    if (o.help) opts.append(h("p", { class: "msg", text: o.help }));
+    if (o.remember && c.live) opts.append(h("label", { class: "switch" }, h("input", { type: "checkbox", id: "rem-" + c.id + o.id, "data-rem": o.id }),
+      n && o.several ? "Remember this one too, on this PC" : "Remember it on this PC"));
+    if (o.remember) opts.append(h("p", { class: "msg" },
+      (n ? `${n} saved on this PC. ` : "") + "Saved encrypted, so only your Windows account on this PC can open it, and kept only once it has opened a file. Nothing is sent anywhere. ",
+      n ? h("button", { class: "link", onclick: async () => { await api("/api/sources/forget-saved", { id: c.id }); toast(n === 1 ? "Saved password forgotten." : "Saved passwords forgotten."); await reopen(); } }, n === 1 ? "Forget it" : "Forget them") : null));
+  }
   return h("div", {},
     h("div", { class: "row tight" }, h("span", { class: "kind", text: HOW(c) }), h("span", { class: "msg", text: meta.name }),
       h("span", { class: "badge " + (RESULT_BADGE[st.result] || "warn"), text: st.result === "never" ? "not read yet" : st.result })),
@@ -1058,8 +1129,9 @@ function sourceDetail(c) {
       c.live ? h("button", { class: "primary", onclick: async () => {
         const options = {};
         for (const i of opts.querySelectorAll("input[data-opt]")) if (i.value) options[i.dataset.opt] = i.value;
+        const remember = [...opts.querySelectorAll("input[data-rem]")].filter((i) => i.checked && options[i.dataset.rem]).map((i) => i.dataset.rem);
         try {
-          const r = await runJob("/api/sources/refresh", { id: c.id, options }, out);
+          const r = await runJob("/api/sources/refresh", { id: c.id, options, remember }, out);
           for (const i of opts.querySelectorAll("input[data-opt]")) i.value = "";
           const held = Object.values(r.prepared || {}).flatMap((p) => p.held_back || []);
           if (held.length) toast(`${held.length} item(s) contained text addressed to an AI. That text was kept away from the models.`);
@@ -1180,7 +1252,7 @@ function addSourceDrawer({ type }) {
     const m = S.connectors[id];
     const net = ["mcp", "api"].includes(m.kind) ? m[m.kind].hosts.join(", ") : m.transports.includes("gmail") ? "none from a folder; Google from Gmail" : "none";
     return h("button", { class: "opt", "data-id": id, onclick: () => pick(id) },
-      h("span", { class: "kind", text: m.transports.map((w) => KIND[w]).join(" · ") }),
+      h("span", { class: "kind", text: KIND[m.transports.includes("gmail") ? "gmail" : m.transports[0]] }),
       h("span", { class: "grow" }, h("strong", { text: m.name }), h("span", { class: "msg", text: m.description })),
       h("span", { class: "net", text: "Internet: " + net }));
   }));

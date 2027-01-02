@@ -52,6 +52,9 @@
       },
       "institution": {
         "type": "string"
+      },
+      "check": {
+        "type": "string"
       }
     }
   }

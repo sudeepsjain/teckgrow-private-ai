@@ -140,6 +140,10 @@ def _sample_sources(pid):
         meta, mod = packages.connector_module(cid)
         recs, _ = connections.read_folder(mod, folder, c["config"]["pattern"], packages.sample_options(pid).get(cid, {}))
         records.save(c, recs)
+        from datetime import datetime
+        connections._update(c["id"], status={"result": "ok", "message": "Read by the test.", "files": [], "skipped": {},
+                                             "at": datetime.now().isoformat(timespec="seconds"),
+                                             "counts": records.counts(c["id"])})
         out.append(c)
     return out
 
@@ -298,8 +302,10 @@ def test_kite_connector_against_fake_server(home, tmp_path):
         mcp_link.fetch({**meta, "mcp": {**meta["mcp"], "url": "https://evil.example/mcp"}}, Rogue, c)
 
 
-def test_ui_requires_token_and_local_host(home):
+def test_ui_requires_token_and_local_host(home, monkeypatch):
     import http.client
+    from tgagent.ui import peer
+    monkeypatch.setattr(peer, "same_user", lambda *a: False)          # as if another Windows account
     from http.server import ThreadingHTTPServer
     from tgagent.ui import server
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
@@ -317,10 +323,10 @@ def test_ui_requires_token_and_local_host(home):
     assert st == 403 and b"Start menu" in body                     # a page that says where the link is
     assert req("GET", "/app")[0] == 403
     st, cookie, _ = req("GET", f"/?t={server.TOKEN}")
-    assert st == 303 and cookie.startswith("tg=")
+    assert st == 303 and cookie.startswith(server.COOKIE_NAME + "=") and "Max-Age=" in cookie   # lasts past this run
     tok = cookie.split(";")[0]
     assert req("GET", "/", {"Cookie": tok})[0] == 303              # the plain address works once opened
-    assert req("GET", "/", {"Cookie": "tg=old-run"})[0] == 403
+    assert req("GET", "/", {"Cookie": f"{server.COOKIE_NAME}=old-run"})[0] == 403
     assert req("GET", "/api/state", {"Cookie": tok})[0] == 200
     assert req("GET", "/api/state", {"Cookie": tok, "Host": "evil.example"})[0] == 403   # DNS rebinding
     assert req("POST", "/api/stop")[0] == 403
@@ -517,7 +523,7 @@ def test_upload_endpoint_returns_a_review(home, tmp_path):
         return r.status, json.loads(r.read())
 
     assert post(body, {})[0] == 403                               # needs the session cookie
-    cookie = {"Cookie": f"tg={server.TOKEN}", "X-Filename": "hello%20notes.zip"}
+    cookie = {"Cookie": f"{server.COOKIE_NAME}={server.cookie_secret()}", "X-Filename": "hello%20notes.zip"}
     st, pv = post(body, cookie)
     assert st == 200 and pv["file"] == "hello notes.zip" and pv["packages"][0]["id"] == "hello-notes"
     st, err = post(b"junk", cookie)
