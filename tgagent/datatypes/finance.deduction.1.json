@@ -1,0 +1,30 @@
+{
+  "id": "finance.deduction/1",
+  "key": "deductions",
+  "label": "Tax deductions",
+  "description": "Deductions claimed or paid for, such as 80C, 80D and NPS, by section, as your employer's Form 16 or your statements show them.",
+  "schema": {
+    "type": "object",
+    "required": [
+      "fy",
+      "section",
+      "amount"
+    ],
+    "properties": {
+      "fy": {
+        "type": "string",
+        "description": "Financial year as 2026-27"
+      },
+      "section": {
+        "type": "string",
+        "description": "As written in the law, such as 80C, 80D, 80CCD(1B), 80CCD(2)"
+      },
+      "amount": {
+        "type": "number"
+      },
+      "evidence": {
+        "type": "string"
+      }
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "id": "finance.tax_payment/1",
+  "key": "tax_payments",
+  "label": "Tax paid",
+  "description": "Advance tax and self-assessment tax paid by challan. (Tax deducted at source sits with each income record.)",
+  "schema": {
+    "type": "object",
+    "required": [
+      "fy",
+      "date",
+      "amount"
+    ],
+    "properties": {
+      "fy": {
+        "type": "string",
+        "description": "Financial year as 2026-27"
+      },
+      "date": {
+        "type": "string",
+        "format": "date"
+      },
+      "amount": {
+        "type": "number"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "advance",
+          "self_assessment",
+          "other"
+        ]
+      },
+      "bsr": {
+        "type": "string"
+      },
+      "challan": {
+        "type": "string"
+      },
+      "evidence": {
+        "type": "string"
+      }
+    }
+  }
+}

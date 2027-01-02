@@ -1,0 +1,61 @@
+{
+  "id": "finance.income/1",
+  "key": "income",
+  "label": "Income",
+  "description": "Income received in a financial year, by kind and payer, with the tax already deducted (TDS).",
+  "schema": {
+    "type": "object",
+    "required": [
+      "fy",
+      "head",
+      "amount"
+    ],
+    "properties": {
+      "fy": {
+        "type": "string",
+        "description": "Financial year as 2026-27"
+      },
+      "head": {
+        "type": "string",
+        "enum": [
+          "salary",
+          "interest_savings",
+          "interest_deposit",
+          "interest_other",
+          "dividend",
+          "rent",
+          "other"
+        ]
+      },
+      "payer": {
+        "type": "string"
+      },
+      "tan": {
+        "type": "string"
+      },
+      "amount": {
+        "type": "number",
+        "description": "Gross amount, before TDS"
+      },
+      "tds": {
+        "type": "number"
+      },
+      "date": {
+        "type": "string",
+        "format": "date"
+      },
+      "evidence": {
+        "type": "string",
+        "description": "Form 16, Form 26AS, AIS, or bank statement"
+      },
+      "estimate": {
+        "type": "boolean",
+        "description": "True when it's worked out, such as salary from bank credits after TDS"
+      },
+      "details": {
+        "type": "object",
+        "description": "Extra lines from the source, such as Form 16's exemptions and standard deduction"
+      }
+    }
+  }
+}

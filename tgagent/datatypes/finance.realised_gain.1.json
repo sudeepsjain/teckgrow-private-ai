@@ -1,0 +1,76 @@
+{
+  "id": "finance.realised_gain/1",
+  "key": "realised_gains",
+  "label": "Realised gains",
+  "description": "Each sale of shares, funds or other assets, with its cost, for capital gains tax. One record per lot sold.",
+  "schema": {
+    "type": "object",
+    "required": [
+      "asset",
+      "sale_date",
+      "sale_value",
+      "cost"
+    ],
+    "properties": {
+      "asset": {
+        "type": "string"
+      },
+      "isin": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "listed_equity",
+          "equity_fund",
+          "debt_fund",
+          "other_listed",
+          "other"
+        ],
+        "description": "listed_equity: shares sold on an exchange with STT; equity_fund: equity-oriented funds and ETFs; debt_fund: specified funds taxed at your slab; other_listed: gold ETFs, listed bonds; other: anything else"
+      },
+      "units": {
+        "type": "number"
+      },
+      "buy_date": {
+        "type": "string",
+        "format": "date"
+      },
+      "sale_date": {
+        "type": "string",
+        "format": "date"
+      },
+      "cost": {
+        "type": "number",
+        "description": "What it cost, in rupees"
+      },
+      "fmv_2018": {
+        "type": "number",
+        "description": "Value on 31 January 2018, for lots bought before 1 February 2018 (grandfathering)"
+      },
+      "sale_value": {
+        "type": "number"
+      },
+      "expenses": {
+        "type": "number",
+        "description": "Brokerage and other costs of the sale (not STT)"
+      },
+      "term": {
+        "type": "string",
+        "enum": [
+          "short",
+          "long"
+        ],
+        "description": "As the report states it; the agent works it out from the dates when absent"
+      },
+      "intraday": {
+        "type": "boolean",
+        "description": "Bought and sold the same day (speculative income, not capital gains)"
+      },
+      "source": {
+        "type": "string",
+        "description": "Which report it came from"
+      }
+    }
+  }
+}
